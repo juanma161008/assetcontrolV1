@@ -27,6 +27,7 @@ export default function RespaldoPage() {
   const [saving, setSaving] = useState(false);
   const [ejecutando, setEjecutando] = useState(false);
   const [descargando, setDescargando] = useState(false);
+  const [descargandoPng, setDescargandoPng] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
@@ -124,6 +125,28 @@ export default function RespaldoPage() {
     }
   };
 
+  const guardarBlobEnEquipo = async (blob, nombreSugerido, tipoDescriptor) => {
+    if (typeof window.showSaveFilePicker === "function") {
+      const handle = await window.showSaveFilePicker({
+        suggestedName: nombreSugerido,
+        types: [tipoDescriptor]
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return;
+    }
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = nombreSugerido;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
   const descargarACesteEquipo = async () => {
     if (descargando) return;
 
@@ -131,29 +154,17 @@ export default function RespaldoPage() {
     setSuccess("");
     setDescargando(true);
     try {
-      const response = await httpClient.get("/api/respaldo/descargar", { responseType: "blob" });
+      // Timeout largo: pg_dump de bases grandes puede tardar mas que el limite
+      // por defecto del cliente HTTP (30s).
+      const response = await httpClient.get("/api/respaldo/descargar", { responseType: "blob", timeout: 600000 });
       const disposition = response.headers?.["content-disposition"] || "";
       const match = disposition.match(/filename="?([^";]+)"?/);
       const nombreSugerido = match?.[1] || `assetcontrol-backup-${Date.now()}.sql`;
 
-      if (typeof window.showSaveFilePicker === "function") {
-        const handle = await window.showSaveFilePicker({
-          suggestedName: nombreSugerido,
-          types: [{ description: "Respaldo SQL", accept: { "application/sql": [".sql"] } }]
-        });
-        const writable = await handle.createWritable();
-        await writable.write(response.data);
-        await writable.close();
-      } else {
-        const url = URL.createObjectURL(response.data);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = nombreSugerido;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        URL.revokeObjectURL(url);
-      }
+      await guardarBlobEnEquipo(response.data, nombreSugerido, {
+        description: "Respaldo SQL",
+        accept: { "application/sql": [".sql"] }
+      });
 
       setSuccess("Copia de seguridad descargada a este equipo.");
     } catch (err) {
@@ -164,6 +175,41 @@ export default function RespaldoPage() {
       setError(err?.response?.data?.message || "No se pudo descargar la copia de seguridad.");
     } finally {
       setDescargando(false);
+    }
+  };
+
+  const descargarDocumentosPng = async () => {
+    if (descargandoPng) return;
+
+    setError("");
+    setSuccess("");
+    setDescargandoPng(true);
+    try {
+      // Timeout largo: cada orden se renderiza como imagen una por una en el
+      // servidor, asi que con muchas ordenes aprobadas esto puede tardar
+      // varios minutos, muy por encima del limite por defecto (30s).
+      const response = await httpClient.get("/api/respaldo/documentos-png", { responseType: "blob", timeout: 600000 });
+      const disposition = response.headers?.["content-disposition"] || "";
+      const match = disposition.match(/filename="?([^";]+)"?/);
+      const nombreSugerido = match?.[1] || `assetcontrol-documentos-png-${Date.now()}.zip`;
+
+      await guardarBlobEnEquipo(response.data, nombreSugerido, {
+        description: "Documentos PNG comprimidos",
+        accept: { "application/zip": [".zip"] }
+      });
+
+      setSuccess("Documentos firmados en PNG descargados a este equipo.");
+    } catch (err) {
+      if (err?.name === "AbortError") {
+        return;
+      }
+      if (err?.response?.status === 404) {
+        setError("No hay órdenes aprobadas todavía para generar los documentos.");
+      } else {
+        setError(err?.response?.data?.message || "No se pudo generar el zip de documentos.");
+      }
+    } finally {
+      setDescargandoPng(false);
     }
   };
 
@@ -262,6 +308,14 @@ export default function RespaldoPage() {
         </p>
         <button type="button" className="btn-action" onClick={descargarACesteEquipo} disabled={descargando}>
           {descargando ? "Descargando..." : "Descargar copia a este equipo"}
+        </button>
+        <button
+          type="button"
+          className="btn-action"
+          onClick={descargarDocumentosPng}
+          disabled={descargandoPng}
+        >
+          {descargandoPng ? "Generando zip..." : "Descargar documentos firmados en PNG (.zip)"}
         </button>
       </div>
 

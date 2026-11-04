@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import archiver from "archiver";
 import ConfiguracionRespaldoPgRepository from "../../infrastructure/repositories/ConfiguracionRespaldoPgRepository.js";
 import OrdenPgRepository from "../../infrastructure/repositories/OrdenPgRepository.js";
 import SimplePdfService from "../../infrastructure/pdf/SimplePdfService.js";
@@ -16,6 +17,18 @@ const pdfService = new SimplePdfService(ordenRepo);
 const logUseCase = new RegistrarLog(new LogPgRepository());
 
 const PROVEEDORES_VALIDOS = ["local", "onedrive", "googledrive"];
+
+const pad = (value) => String(value).padStart(2, "0");
+
+const timestamp = () => {
+  const now = new Date();
+  return (
+    `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}` +
+    `_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`
+  );
+};
+
+const sanitizeFileName = (value) => String(value || "").replace(/[^a-zA-Z0-9-_]/g, "-");
 
 export async function obtenerConfiguracion(req, res) {
   try {
@@ -96,11 +109,7 @@ export async function ejecutarRespaldoAhora(req, res) {
 // guarda en la carpeta compartida del servidor, sino directo en el equipo de
 // quien lo pide, para que cada usuario pueda tener su propia copia.
 export async function descargarRespaldo(req, res) {
-  const now = new Date();
-  const pad = (value) => String(value).padStart(2, "0");
-  const nombreArchivo =
-    `assetcontrol-backup-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}` +
-    `_${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}.sql`;
+  const nombreArchivo = `assetcontrol-backup-${timestamp()}.sql`;
   const archivoTemporal = path.join(os.tmpdir(), `assetcontrol-descarga-${Date.now()}-${process.pid}.sql`);
 
   try {
@@ -131,5 +140,68 @@ export async function descargarRespaldo(req, res) {
       }
     }
     return error(res, e.message || "No se pudo generar el respaldo", 400);
+  }
+}
+
+// Genera un .zip con una imagen PNG por cada orden ya aprobada (mismo diseño
+// que el PDF, pero como captura de pantalla) y lo entrega como descarga
+// directa al equipo de quien lo pide.
+export async function descargarDocumentosPng(req, res) {
+  try {
+    const ordenes = await ordenRepo.findAll();
+    const aprobadas = (Array.isArray(ordenes) ? ordenes : []).filter(
+      (orden) => orden?.estado === "Aprobada"
+    );
+
+    if (!aprobadas.length) {
+      return error(res, "No hay ordenes aprobadas para generar documentos", 404);
+    }
+
+    const nombreZip = `assetcontrol-documentos-png-${timestamp()}.zip`;
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader("Content-Disposition", `attachment; filename="${nombreZip}"`);
+
+    const archive = archiver("zip", { zlib: { level: 9 } });
+    archive.on("error", (err) => {
+      if (!res.headersSent) {
+        error(res, err.message || "No se pudo generar el zip de documentos", 500);
+      }
+      res.end();
+    });
+    archive.pipe(res);
+
+    const nombresUsados = new Set();
+    for (const orden of aprobadas) {
+      try {
+        const ordenCompleta = await ordenRepo.findById(orden.id);
+        const pngBuffer = await pdfService.generarPng(ordenCompleta);
+        let nombre = `Orden-${sanitizeFileName(orden.numero || orden.id)}.png`;
+        if (nombresUsados.has(nombre)) {
+          nombre = `Orden-${sanitizeFileName(orden.numero || orden.id)}-${orden.id}.png`;
+        }
+        nombresUsados.add(nombre);
+        archive.append(pngBuffer, { name: nombre });
+      } catch {
+        // Se omite ese documento puntual sin interrumpir el resto del zip.
+      }
+    }
+
+    await archive.finalize();
+
+    try {
+      await logUseCase.execute({
+        usuario_id: req.user?.id ?? null,
+        accion: "DESCARGAR_DOCUMENTOS_PNG",
+        entidad: "RESPALDO",
+        despues: { cantidad: aprobadas.length }
+      });
+    } catch {
+      // No bloquear la descarga si falla la auditoria.
+    }
+  } catch (e) {
+    if (!res.headersSent) {
+      return error(res, e.message || "No se pudo generar el zip de documentos", 400);
+    }
+    res.end();
   }
 }

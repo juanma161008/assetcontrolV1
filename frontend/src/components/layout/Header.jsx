@@ -79,7 +79,7 @@ function Header({ user, onLogout }) {
   const location = useLocation();
   // Chequeo directo (sin el atajo de ADMIN_TOTAL de hasPermission): el interventor
   // no debe tener habilitadas las notificaciones, solo su flujo de ordenes.
-  const isInterventor = Array.isArray(user?.permisos) && user.permisos.includes("FIRMAR_ORDEN_INTERVENTOR");
+  const isInterventor = Array.isArray(user?.permisos) && (user.permisos.includes("FIRMAR_ORDEN_INTERVENTOR") || user.permisos.includes("FIRMAR_ORDEN_INTERVENTOR_AIRE"));
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [openGroup, setOpenGroup] = useState("");
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);

@@ -22,6 +22,12 @@ const ACTIVO_CATEGORY_OPTIONS = [
     shortLabel: "Telefonia",
     tone: "success",
     aliases: ["telefonia", "celular", "voip"]
+  },
+  {
+    value: "Aires acondicionados",
+    shortLabel: "Aires",
+    tone: "neutral",
+    aliases: ["aire acondicionado", "hvac", "climatizacion", "climatizador"]
   }
 ];
 
@@ -64,6 +70,14 @@ const EQUIPO_OPTIONS_BY_CATEGORY = {
     "Diadema",
     "Radio",
     "Otro telefono"
+  ],
+  "Aires acondicionados": [
+    "Minisplit",
+    "Split",
+    "Cassette",
+    "Aire acondicionado central",
+    "Aire acondicionado portátil",
+    "Otro aire acondicionado"
   ]
 };
 
@@ -71,7 +85,8 @@ const CATEGORY_SUMMARY_KEYS = {
   "Equipo de trabajo": "trabajo",
   "Impresora / Escaner": "impresion",
   Infraestructura: "infraestructura",
-  Telefono: "telefonia"
+  Telefono: "telefonia",
+  "Aires acondicionados": "airesAcondicionados"
 };
 
 const CATEGORY_EXTRA_FIELDS = {
@@ -92,6 +107,15 @@ const CATEGORY_EXTRA_FIELDS = {
     { key: "numero_linea", label: "Numero de linea", placeholder: "Linea o SIM" },
     { key: "imei", label: "IMEI", placeholder: "IMEI del equipo" },
     { key: "mac", label: "MAC", placeholder: "MAC del dispositivo" }
+  ],
+  "Aires acondicionados": [
+    { key: "capacidad_btu", label: "Capacidad (BTU)", placeholder: "Ej: 12000 BTU" },
+    { key: "refrigerante", label: "Tipo de refrigerante", placeholder: "Ej: R-410A" },
+    { key: "voltaje", label: "Voltaje", placeholder: "Ej: 220 V" },
+    { key: "tipo_aire", label: "Sistema / tecnología", placeholder: "Minisplit, cassette, inverter..." },
+    { key: "ubicacion", label: "Ubicación / área", placeholder: "Ubicación de instalación" },
+    { key: "conector", label: "Conector / potencia", placeholder: "Datos del conector o potencia" },
+    { key: "observaciones", label: "Observaciones", placeholder: "Observaciones del equipo" }
   ]
 };
 
@@ -144,7 +168,6 @@ const inferCategoriaActivo = (item = {}) => {
   const explicitCategory = normalizeCategoriaActivo(
     item.categoria_activo ?? item.categoriaActivo ?? item.categoria ?? ""
   );
-  if (explicitCategory) return explicitCategory;
 
   const sourceText = [
     item.equipo,
@@ -154,6 +177,22 @@ const inferCategoriaActivo = (item = {}) => {
     item.modelo
   ].filter(Boolean).join(" ");
   const tokenSet = getNormalizedWordSet(sourceText);
+  const camposEspecificos = item.campos_especificos ?? item.camposEspecificos ?? {};
+  const hasHvacFields = Boolean(
+    camposEspecificos?.capacidad_btu || camposEspecificos?.btu ||
+    camposEspecificos?.refrigerante || camposEspecificos?.tipo_refrigerante ||
+    camposEspecificos?.voltaje || camposEspecificos?.tipo_aire ||
+    camposEspecificos?.ubicacion || camposEspecificos?.conector ||
+    camposEspecificos?.observaciones || camposEspecificos?.sede_archivo
+  );
+  const hasHvacEquipment =
+    hasAnyNormalizedPhrase(sourceText, ["aire acondicionado", "aires acondicionados", "hvac", "climatizador"]) ||
+    hasAnyNormalizedToken(tokenSet, ["hvac", "minisplit", "split", "cassette", "climatizador"]);
+
+  if (explicitCategory === "Aires acondicionados" || hasHvacEquipment || hasHvacFields) {
+    return "Aires acondicionados";
+  }
+  if (explicitCategory) return explicitCategory;
 
   if (
     hasAnyNormalizedPhrase(sourceText, ["impresora", "escaner", "scanner", "multifuncional", "plotter"]) ||
@@ -213,6 +252,13 @@ const getCategoriaProfile = (categoria = "") => {
       return {
         description: "Usa esta categoria para telefonia IP, moviles corporativos y diademas.",
         requiredFields: ["categoria_activo", "entidad_id", "areaPrincipal", "equipo", "marca", "modelo", "serial"],
+        showsComputeFields: false,
+        extraFields
+      };
+    case "Aires acondicionados":
+      return {
+        description: "Usa esta categoria para equipos de climatizacion y aire acondicionado.",
+        requiredFields: ["categoria_activo", "entidad_id", "activo", "equipo", "marca", "modelo", "serial"],
         showsComputeFields: false,
         extraFields
       };

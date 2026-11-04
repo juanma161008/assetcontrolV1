@@ -12,7 +12,9 @@ const PERMISSION_LABELS = {
   ELIMINAR_MANTENIMIENTO: "Eliminar mantenimientos",
   GENERAR_ORDEN: "Generar órdenes",
   FIRMAR_ORDEN: "Firmar órdenes",
-  FIRMAR_ORDEN_INTERVENTOR: "Firmar autorización de interventor"
+  FIRMAR_ORDEN_INTERVENTOR: "Firmar autorización de interventor",
+  FIRMAR_ORDEN_INTERVENTOR_AIRE: "Firmar autorización de interventor de aires acondicionados",
+  GENERAR_REPORTE_TECNICO: "Generar reporte técnico de preventivos"
 };
 
 export function getPermissions(user) {
@@ -68,6 +70,10 @@ export function getRoleLabel(role) {
 
   if (roleId === 4) {
     return "Interventor";
+  }
+
+  if (roleId === 5) {
+    return "Interventor Aires acondicionados";
   }
 
   return String(role || "Sin rol");

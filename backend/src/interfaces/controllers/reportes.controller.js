@@ -1,8 +1,11 @@
 import EnviarCorreo from "../../application/notificaciones/EnviarCorreo.js";
 import { buildKpiReport } from "../../application/reportes/GenerarKpiReport.js";
+import GenerarReporteTecnicoPreventivos from "../../application/reportes/GenerarReporteTecnicoPreventivos.js";
 import KpiPdfService from "../../infrastructure/pdf/KpiPdfService.js";
+import SimplePdfService from "../../infrastructure/pdf/SimplePdfService.js";
 import KpiReportPgRepository from "../../infrastructure/repositories/KpiReportPgRepository.js";
 import UsuarioPgRepository from "../../infrastructure/repositories/UsuarioPgRepository.js";
+import OrdenPgRepository from "../../infrastructure/repositories/OrdenPgRepository.js";
 import SmtpEmailProvider from "../../infrastructure/email/SmtpEmailProvider.js";
 import { success, error } from "../../utils/response.js";
 
@@ -11,6 +14,10 @@ const enviarCorreoUseCase = new EnviarCorreo(emailProvider);
 const reportRepo = new KpiReportPgRepository();
 const usuarioRepo = new UsuarioPgRepository();
 const pdfService = new KpiPdfService();
+
+const ordenRepo = new OrdenPgRepository();
+const simplePdfService = new SimplePdfService(ordenRepo);
+const reporteTecnicoUseCase = new GenerarReporteTecnicoPreventivos(ordenRepo, simplePdfService);
 
 const resolveRecipients = async (payload = {}) => {
   if (payload?.to) {
@@ -84,5 +91,57 @@ export async function obtenerReporteKpi(req, res) {
     return success(res, record);
   } catch (e) {
     return error(res, e.message || "No se pudo cargar el reporte", 400);
+  }
+}
+
+// Informe tecnico de mantenimientos preventivos: agrupado por tipo de equipo,
+// con la imagen de cada orden aprobada como evidencia. Se entrega como
+// descarga directa (no se guarda en el servidor).
+export async function generarReporteTecnicoPreventivos(req, res) {
+  try {
+    const { entidadIds, year, month, dirigidoA, ciudad, categoria, categoriaActivo } = req.query;
+    const idsParsed = String(entidadIds || "")
+      .split(",")
+      .map((id) => id.trim())
+      .filter(Boolean);
+
+    const permisos = Array.isArray(req?.user?.permisos) ? req.user.permisos : [];
+    const isAdmin = permisos.includes("ADMIN_TOTAL") || Number(req?.user?.rol || req?.user?.rol_id) === 1;
+    if (!isAdmin && req?.user?.id && typeof usuarioRepo.getEntidadesByUsuario === "function") {
+      const assignedEntities = await usuarioRepo.getEntidadesByUsuario(req.user.id);
+      const allowedIds = new Set((Array.isArray(assignedEntities) ? assignedEntities : []).map((item) => String(item.id)));
+      if (idsParsed.some((id) => !allowedIds.has(String(Number(id))))) {
+        return error(res, "No tienes acceso a una o más entidades del informe", 403);
+      }
+    }
+
+    const { pdfBuffer, nombreArchivo } = await reporteTecnicoUseCase.execute({
+      entidadIds: idsParsed,
+      year,
+      month,
+      dirigidoA: String(dirigidoA || "").trim(),
+      ciudad: String(ciudad || "").trim(),
+      categoria,
+      categoriaActivo
+    });
+
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="${nombreArchivo}"`);
+    return res.send(pdfBuffer);
+  } catch (e) {
+    const message = e.message || "No se pudo generar el informe técnico";
+    const isValidationError =
+      message.startsWith("Selecciona ") ||
+      message.startsWith("La categoría de activos seleccionada");
+    const status = isValidationError ? 400 : message.startsWith("No hay órdenes aprobadas") ? 404 : 500;
+
+    if (status === 500) {
+      console.error("No se pudo generar el informe técnico", {
+        requestId: req.requestId,
+        error: e.stack || message
+      });
+    }
+
+    return error(res, message, status);
   }
 }

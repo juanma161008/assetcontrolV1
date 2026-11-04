@@ -23,6 +23,10 @@ DB_NAME=assetcontrol
 DB_USER=postgres
 DB_PASSWORD=...
 JWT_SECRET=...
+# Ruta de Chrome/Edge instalado para todos los usuarios (si no se autodetecta)
+CHROMIUM_PATH=C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe
+# Activar temporalmente para ver el error de arranque de Chromium en backend.log
+PUPPETEER_DUMPIO=false
 ```
 
 `frontend/.env.production` define a que URL llama el navegador:
@@ -152,6 +156,15 @@ Todos en `tmp/` (no se versiona):
 | `tmp/autostart.log` | cada ejecucion del `.bat`: espera de la base, arranques, avisos |
 | `tmp/backend.log` | salida de la API, incluidos los errores de conexion a la base |
 | `tmp/frontend.log` | salida de `vite preview` |
+
+Los informes PDF se generan en el backend, no en el navegador del usuario. Si
+falla el arranque de Chromium, confirma que `CHROMIUM_PATH` apunta a un Chrome
+o Edge instalado para todos los usuarios. El arranque automatico corre como
+`SYSTEM`, por lo que un navegador instalado solo en el perfil de una persona
+puede no estar disponible. Para obtener el stderr de Chromium, cambia
+temporalmente `PUPPETEER_DUMPIO=true` en `backend/.env`, reinicia la aplicacion
+y vuelve a generar el informe; el detalle queda en `tmp/backend.log`. Desactiva
+la opcion despues del diagnostico.
 
 ## 6. Tras cambiar codigo o configuracion
 

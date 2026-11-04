@@ -55,6 +55,30 @@
   margin-top: 4px;
 }
 
+.respaldo-descarga {
+  margin-top: 20px;
+  border: 1px solid #d9e3f5;
+  border-radius: 10px;
+  padding: 16px 18px;
+  background: #ffffff;
+}
+
+.respaldo-descarga h2 {
+  margin-top: 0;
+  font-size: 16px;
+}
+
+.respaldo-descarga p {
+  color: #475569;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.respaldo-descarga .btn-action {
+  margin-right: 10px;
+  margin-top: 6px;
+}
+
 .respaldo-estado {
   margin-top: 20px;
   border: 1px solid #d9e3f5;

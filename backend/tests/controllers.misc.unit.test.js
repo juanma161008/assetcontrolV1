@@ -68,7 +68,8 @@ async function loadOrdenesController() {
     crearExecute: vi.fn(),
     firmarExecute: vi.fn(),
     repoFindById: vi.fn().mockRejectedValue(new Error("repoFindById no configurado")),
-    userGetEntidadesByUsuario: vi.fn().mockResolvedValue([])
+    userGetEntidadesByUsuario: vi.fn().mockResolvedValue([]),
+    mantenimientoFindAll: vi.fn().mockResolvedValue(undefined)
   };
 
   vi.doMock("../src/application/ordenes/CrearOrden.js", () => ({
@@ -99,6 +100,14 @@ async function loadOrdenesController() {
     default: class {
       getEntidadesByUsuario(...args) {
         return stubs.userGetEntidadesByUsuario(...args);
+      }
+    }
+  }));
+
+  vi.doMock("../src/infrastructure/repositories/MantenimientoPgRepository.js", () => ({
+    default: class {
+      findAll() {
+        return stubs.mantenimientoFindAll();
       }
     }
   }));
@@ -213,7 +222,13 @@ describe("entidades.controller", () => {
     );
 
     expect(stubs.crearExecute).toHaveBeenCalledWith(
-      { nombre: "Entidad X", tipo: "Cliente" },
+      {
+        nombre: "Entidad X",
+        nit: undefined,
+        tipo: "Cliente",
+        direccion: undefined,
+        tipos_equipos_permitidos: []
+      },
       8
     );
     expect(res.statusCode).toBe(201);
@@ -258,6 +273,40 @@ describe("ordenes.controller", () => {
 
     expect(res.statusCode).toBe(400);
     expect(res.payload.message).toBe("fallo crear orden");
+  });
+
+  it("crearOrden bloquea mantenimientos de categorías/contratos diferentes", async () => {
+    const { crearOrden, stubs } = await loadOrdenesController();
+    const res = createRes();
+    stubs.mantenimientoFindAll.mockResolvedValue([
+      { id: 1, categoria_activo: "Aires acondicionados" },
+      { id: 2, categoria_activo: "Equipo de trabajo" }
+    ]);
+
+    await crearOrden({ body: { mantenimientos: [1, 2] }, user: { id: 9 } }, res);
+
+    expect(res.statusCode).toBe(400);
+    expect(res.payload.message).toContain("no puede mezclar");
+    expect(stubs.crearExecute).not.toHaveBeenCalled();
+  });
+
+  it("crearOrden reconoce como HVAC activos con categoría genérica antigua", async () => {
+    const { crearOrden, stubs } = await loadOrdenesController();
+    const res = createRes();
+    stubs.mantenimientoFindAll.mockResolvedValue([{
+      id: 41,
+      categoria_activo: "Equipo de trabajo",
+      activo_equipo: "Equipo De Aire Acondicionado Minisplit 18.000 Btu"
+    }]);
+    stubs.crearExecute.mockResolvedValue({ id: 9, numero: "OT-HVAC-9" });
+
+    await crearOrden({ body: { mantenimientos: [41] }, user: { id: 9 } }, res);
+
+    expect(stubs.crearExecute).toHaveBeenCalledWith(
+      { mantenimientos: [41], categoria_activo: "Aires acondicionados" },
+      9
+    );
+    expect(res.statusCode).toBe(201);
   });
 
   it("firmarOrden responde exito", async () => {

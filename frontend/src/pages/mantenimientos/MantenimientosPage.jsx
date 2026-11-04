@@ -364,14 +364,15 @@ const getOrderDateKey = (value = new Date()) => {
   return `${year}${month}${day}`;
 };
 // Codigo de tipo que se embebe en el numero de orden (MT-PV-20260710-00001).
-const getTipoOrderCode = (tipo = "") => {
+const getTipoOrderCode = (tipo = "", categoriaActivo = "") => {
   const normalized = normalizeSearchValue(tipo);
+  const esAireAcondicionado = normalizeCategoriaActivo(categoriaActivo) === "Aires acondicionados";
   if (!normalized) return "";
   if (normalized.includes("preventivo") && normalized.includes("correctivo")) return "PVCR";
   if (isPuntoRedTipo(tipo)) return "PR";
   if (isCronogramaTipo(tipo)) return "";
-  if (normalized === "preventivo") return "PV";
-  if (normalized === "correctivo") return "CR";
+  if (normalized === "preventivo") return esAireAcondicionado ? "PVAI" : "PV";
+  if (normalized === "correctivo") return esAireAcondicionado ? "CRAI" : "CR";
   if (normalized === "predictivo") return "PD";
   if (normalized === "calibracion") return "CA";
   return "";
@@ -943,7 +944,8 @@ export default function MantenimientosPage({ selectedEntidadId }) {
       trabajo: 0,
       impresion: 0,
       infraestructura: 0,
-      telefonia: 0
+      telefonia: 0,
+      airesAcondicionados: 0
     };
     source.forEach((item) => {
       const categoria = getMantenimientoCategoria(item);
@@ -1098,6 +1100,12 @@ export default function MantenimientosPage({ selectedEntidadId }) {
     const suffix = parts ? parts.suffix : "";
     let candidate = parts ? parts.number : 1;
     const results = [];
+
+    // Si el consecutivo indicado ya existe, no se debe volver a usar. La serie
+    // comienza en el siguiente valor libre y conserva el formato seleccionado.
+    while (used.has(candidate)) {
+      candidate += 1;
+    }
 
     while (results.length < count) {
       if (!used.has(candidate)) {
@@ -1821,7 +1829,7 @@ export default function MantenimientosPage({ selectedEntidadId }) {
     const backlogTimer = setTimeout(() => {
       setToast({
         tone: "warning",
-        message: "Guardando... puede tardar un poco si hay varias solicitudes en cola (backlog)."
+        message: "El guardado sigue en curso. Espera a que termine antes de volver a intentarlo."
       });
     }, 4000);
 
@@ -1904,7 +1912,7 @@ export default function MantenimientosPage({ selectedEntidadId }) {
             : "Mantenimientos guardados correctamente"
         });
         setShowCreateModal(false);
-        await cargarMantenimientos();
+        void cargarMantenimientos();
         return;
       }
 
@@ -1996,7 +2004,7 @@ export default function MantenimientosPage({ selectedEntidadId }) {
           : `Mantenimiento${createdIds.length > 1 ? "es" : ""} guardado${createdIds.length > 1 ? "s" : ""}`
       });
       setShowCreateModal(false);
-      await cargarMantenimientos();
+      void cargarMantenimientos();
     } catch (err) {
       setError(err?.response?.data?.message || err?.response?.data?.error || "Error al crear mantenimiento");
     } finally {
@@ -2137,9 +2145,9 @@ export default function MantenimientosPage({ selectedEntidadId }) {
     await eliminarMantenimientoById(modalMantenimiento.id, { closeAfter: true });
   };
 
-  const obtenerNumeroOrdenFactura = async (numerosReservados = new Set(), fechaReferencia = new Date(), tipo = "") => {
+  const obtenerNumeroOrdenFactura = async (numerosReservados = new Set(), fechaReferencia = new Date(), tipo = "", categoriaActivo = "") => {
     const dateKey = getOrderDateKey(fechaReferencia) || getOrderDateKey();
-    const tipoCode = getTipoOrderCode(tipo);
+    const tipoCode = getTipoOrderCode(tipo, categoriaActivo);
     const usados = new Set(
       Array.from(numerosReservados instanceof Set ? numerosReservados : [])
         .map((item) => Number(item))
@@ -2225,13 +2233,6 @@ export default function MantenimientosPage({ selectedEntidadId }) {
     return payload;
   };
 
-  const persistirFacturaFirmada = (mantenimientoBase, facturaPayload) => {
-    if (!mantenimientoBase?.id) return;
-
-    const storageKey = `factura_mantenimiento_${String(mantenimientoBase.id || "sin-id")}`;
-    localStorage.setItem(storageKey, JSON.stringify(facturaPayload));
-  };
-
   const guardarOrdenPdfLocal = async (orden, numeroOrden, facturaPayload, mantenimientoConsecutivo, mantenimientoBase = modalMantenimiento) => {
     if (!orden.id || !mantenimientoBase?.id) return;
 
@@ -2241,31 +2242,32 @@ export default function MantenimientosPage({ selectedEntidadId }) {
       id: mantenimientoConsecutivo
     };
 
-    let logoM5DataUrl = logoM5;
-    try {
-      logoM5DataUrl = await imageToDataUrl(logoM5);
-    } catch {
-      // Si falla la conversion, se usa la ruta original del logo.
-    }
-
     const payloadOrdenPdf = {
       ordenId: orden.id,
       numero: orden.numero || numeroOrden,
       activo,
       mantenimiento: mantenimientoDocumento,
       factura: facturaPayload,
-      mantenimientoConsecutivo,
-      documentoHtml: buildMaintenanceOrderHtml({
-        activo,
-        mantenimiento: mantenimientoDocumento,
-        factura: facturaPayload || {},
-        numeroOrden: orden.numero || numeroOrden,
-        mantenimientoConsecutivo,
-        logos: { logoM5: logoM5DataUrl }
-      })
+      mantenimientoConsecutivo
     };
 
-    localStorage.setItem(`orden_pdf_${orden.id}`, JSON.stringify(payloadOrdenPdf));
+    const storageKey = `orden_pdf_${orden.id}`;
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(payloadOrdenPdf));
+    } catch {
+      // El servidor conserva orden y firmas. Estos datos locales solo sirven como
+      // respaldo offline: al llenarse el espacio, se eliminan respaldos de órdenes
+      // anteriores y se intenta guardar el más reciente.
+      try {
+        Object.keys(localStorage)
+          .filter((key) => key.startsWith("orden_pdf_") && key !== storageKey)
+          .forEach((key) => localStorage.removeItem(key));
+        localStorage.setItem(storageKey, JSON.stringify(payloadOrdenPdf));
+      } catch {
+        // La orden ya está guardada en el servidor; la falta de espacio local no
+        // debe reportar como fallida una orden que sí se creó.
+      }
+    }
   };
 
   const generarOrdenParaMantenimiento = async (mantenimientoObjetivo, facturaPayload = {}, numeroOrdenForzado = "") => {
@@ -2277,7 +2279,12 @@ export default function MantenimientosPage({ selectedEntidadId }) {
       obtenerConsecutivoMantenimiento(mantenimientoObjetivo.id) || mantenimientoObjetivo.id;
     const firmaBase64 = facturaPayload.usuarioFirma || "";
     const numero = String(
-      numeroOrdenForzado || (await obtenerNumeroOrdenFactura(new Set(), new Date(), mantenimientoObjetivo.tipo))
+      numeroOrdenForzado || (await obtenerNumeroOrdenFactura(
+        new Set(),
+        new Date(),
+        mantenimientoObjetivo.tipo,
+        getMantenimientoCategoria(mantenimientoObjetivo)
+      ))
     ).trim();
     const response = await httpClient.post("/api/ordenes", {
       numero,
@@ -2307,7 +2314,6 @@ export default function MantenimientosPage({ selectedEntidadId }) {
     };
 
     await guardarOrdenPdfLocal(orden, numero, facturaDocumento, mantenimientoConsecutivo, mantenimientoObjetivo);
-    persistirFacturaFirmada(mantenimientoObjetivo, facturaDocumento);
 
     return {
       orden,
@@ -2351,7 +2357,8 @@ export default function MantenimientosPage({ selectedEntidadId }) {
         const numeroOrden = await obtenerNumeroOrdenFactura(
           numerosOrdenReservados,
           new Date(),
-          mantenimientoObjetivo.tipo
+          mantenimientoObjetivo.tipo,
+          getMantenimientoCategoria(mantenimientoObjetivo)
         );
         const parsedNumeroOrden = parseOrderNumber(numeroOrden);
         if (parsedNumeroOrden) {
@@ -2488,7 +2495,12 @@ export default function MantenimientosPage({ selectedEntidadId }) {
     setSuccess("");
     setBulkFacturaTargets(targetList);
     setModalMantenimiento(targetList[0]);
-    setNumeroOrdenSugerido(await obtenerNumeroOrdenFactura(new Set(), new Date(), targetList[0]?.tipo));
+    setNumeroOrdenSugerido(await obtenerNumeroOrdenFactura(
+      new Set(),
+      new Date(),
+      targetList[0]?.tipo,
+      getMantenimientoCategoria(targetList[0])
+    ));
 
     setOrdenExistente(null);
     if (targetList.length === 1) {
@@ -2528,7 +2540,12 @@ export default function MantenimientosPage({ selectedEntidadId }) {
     }
 
     const numeroFactura = String(facturaData.numeroFactura || "").trim();
-    const numeroOrden = numeroFactura || await obtenerNumeroOrdenFactura(new Set(), new Date(), modalMantenimiento.tipo);
+    const numeroOrden = numeroFactura || await obtenerNumeroOrdenFactura(
+      new Set(),
+      new Date(),
+      modalMantenimiento.tipo,
+      getMantenimientoCategoria(modalMantenimiento)
+    );
     const subject = `Orden de mantenimiento ${numeroOrden}`;
     const mantenimientoConsecutivo =
       obtenerConsecutivoMantenimiento(modalMantenimiento.id) || modalMantenimiento.id;
@@ -2818,11 +2835,15 @@ export default function MantenimientosPage({ selectedEntidadId }) {
       source = selectedMantenimientos;
     }
 
+    const sourceByCategory = Array.isArray(source) && categoriaMenu && categoriaMenu !== MENU_ALL_CATEGORY
+      ? source.filter((item) => normalizeCategoriaActivo(getMantenimientoCategoria(item)) === normalizeCategoriaActivo(categoriaMenu))
+      : source;
+
     return {
       ...option,
-      source: Array.isArray(source) ? source : []
+      source: Array.isArray(sourceByCategory) ? sourceByCategory : []
     };
-  }, [exportScope, filtrados, mantenimientosFiltradosPorEntidad, selectedMantenimientos]);
+  }, [exportScope, filtrados, mantenimientosFiltradosPorEntidad, selectedMantenimientos, categoriaMenu, getMantenimientoCategoria]);
 
   const exportScopeCounts = useMemo(() => {
     return {

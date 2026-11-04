@@ -7,7 +7,7 @@ import { hasPermission } from "../../utils/permissions";
 import FirmaDigital from "../../components/shared/FirmaDigital";
 import { buildMaintenanceOrderHtml } from "../../utils/emailDocuments";
 import { imageToDataUrl } from "../../utils/imageToDataUrl";
-import { renderHtmlToPdfBlob } from "../../utils/htmlToPdf";
+import { renderHtmlToPdfBlob, renderHtmlToPngBlob } from "../../utils/htmlToPdf";
 import useSilentAutoRefresh from "../../hooks/useSilentAutoRefresh";
 import logoM5 from "../../assets/logos/logom5.png";
 import "../../styles/OrdenesPage.css";
@@ -163,6 +163,14 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
   const [sendingInterventorId, setSendingInterventorId] = useState(null);
   const [rejectingInterventorId, setRejectingInterventorId] = useState(null);
   const [isZipping, setIsZipping] = useState(false);
+  const [isZippingPng, setIsZippingPng] = useState(false);
+  const [reportEntidades, setReportEntidades] = useState([]);
+  const [reportEntidadIds, setReportEntidadIds] = useState([]);
+  const [reportPeriodo, setReportPeriodo] = useState(() => new Date().toISOString().slice(0, 7));
+  const [reportDirigidoA, setReportDirigidoA] = useState("");
+  const [reportCiudad, setReportCiudad] = useState("");
+  const [reportTipoInforme, setReportTipoInforme] = useState("general|preventivo");
+  const [generandoReporteTecnico, setGenerandoReporteTecnico] = useState(false);
   const deferredSearchGlobal = useDeferredValue(searchGlobal);
   const deferredSearchEntidad = useDeferredValue(searchEntidad);
   const deferredSearchActivo = useDeferredValue(searchActivo);
@@ -170,10 +178,11 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
 
   const currentUser = getCurrentUser();
   const isAdmin = hasPermission(currentUser, "ADMIN_TOTAL");
+  const canGenerarReporteTecnico = hasPermission(currentUser, "GENERAR_REPORTE_TECNICO");
   // Chequeo directo (sin el atajo de ADMIN_TOTAL de hasPermission): esta bandera separa
   // la pantalla/acciones del interventor de las del tecnico/admin, asi que un admin sin
   // el permiso explicito de interventor no debe ver "Firmar autorizacion" ni "Rechazar".
-  const isInterventor = Array.isArray(currentUser?.permisos) && currentUser.permisos.includes("FIRMAR_ORDEN_INTERVENTOR");
+  const isInterventor = Array.isArray(currentUser?.permisos) && (currentUser.permisos.includes("FIRMAR_ORDEN_INTERVENTOR") || currentUser.permisos.includes("FIRMAR_ORDEN_INTERVENTOR_AIRE"));
   const canSignOrders = useMemo(
     () =>
       hasPermission(currentUser, "GENERAR_ORDEN") ||
@@ -222,6 +231,31 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
   useEffect(() => {
     fetchOrdenes();
   }, []);
+
+  useEffect(() => {
+    if (!canGenerarReporteTecnico) return;
+    let cancelado = false;
+
+    httpClient.get("/api/entidades")
+      .then((response) => {
+        if (cancelado) return;
+        const data = response.data?.data || response.data || [];
+        setReportEntidades(Array.isArray(data) ? data : []);
+      })
+      .catch(() => {
+        if (!cancelado) setReportEntidades([]);
+      });
+
+    return () => {
+      cancelado = true;
+    };
+  }, [canGenerarReporteTecnico]);
+
+  useEffect(() => {
+    if (Number.isInteger(Number(selectedEntidadId)) && Number(selectedEntidadId) > 0) {
+      setReportEntidadIds([String(selectedEntidadId)]);
+    }
+  }, [selectedEntidadId]);
 
   const hayAccionEnCurso =
     showSignatureModal ||
@@ -599,6 +633,40 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
       } catch {
         setError(`No se pudo generar respaldo para la orden ${numeroOrden || ordenId}.`);
       }
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
+  // Descarga la orden como una sola imagen PNG (mismo diseño que el PDF), generada
+  // en el navegador a partir del mismo documento que usan las demas descargas.
+  const descargarOrdenPng = async (orden) => {
+    const ordenId = orden.id;
+    const numeroOrden = orden.numero;
+    if (!ordenId) return;
+
+    setError("");
+    setSuccess("");
+    setDownloadingId(ordenId);
+
+    try {
+      const resultado = await construirHtmlOrden(orden);
+      if (!resultado) {
+        throw new Error("Sin datos de documento");
+      }
+
+      const pngBlob = await renderHtmlToPngBlob(resultado.html);
+      const url = globalThis.URL.createObjectURL(pngBlob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", `Orden-${numeroOrden || ordenId}.png`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      globalThis.URL.revokeObjectURL(url);
+      setSuccess(`PNG descargado para la orden ${numeroOrden || ordenId}`);
+    } catch {
+      setError(`No se pudo generar el PNG de la orden ${numeroOrden || ordenId}.`);
     } finally {
       setDownloadingId(null);
     }
@@ -1159,6 +1227,156 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
     }
   };
 
+  // Igual que descargarZipFirmadas, pero cada orden queda como imagen PNG en
+  // vez de PDF dentro del ZIP.
+  const descargarZipFirmadasPng = async () => {
+    if (isZippingPng) return;
+
+    const origen = selectedOrdenIds.length > 0
+      ? filteredOrdenes.filter((item) => selectedOrdenSet.has(Number(item.id)) && item.firmada)
+      : filteredOrdenes.filter((item) => item.firmada);
+
+    if (!origen.length) {
+      setError("No hay órdenes firmadas para exportar con el filtro actual.");
+      setSuccess("");
+      return;
+    }
+
+    setError("");
+    setSuccess("");
+    setIsZippingPng(true);
+
+    try {
+      const zip = new JSZip();
+      const fallidas = [];
+      let generadas = 0;
+
+      for (const orden of origen) {
+        try {
+          const resultado = await construirHtmlOrden(orden);
+          if (!resultado) {
+            throw new Error("Sin datos de documento");
+          }
+          const pngBlob = await renderHtmlToPngBlob(resultado.html);
+          const nombreArchivo = `Orden-${orden.numero || orden.id}.png`.replace(/[^a-zA-Z0-9-_.]/g, "-");
+          zip.file(nombreArchivo, pngBlob);
+          generadas += 1;
+        } catch {
+          fallidas.push(orden.numero || `#${orden.id}`);
+        }
+      }
+
+      if (generadas === 0) {
+        setError("No se pudo generar ningún PNG para el ZIP.");
+        return;
+      }
+
+      const blob = await zip.generateAsync({ type: "blob" });
+      const url = globalThis.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      link.href = url;
+      link.setAttribute("download", `ordenes-firmadas-png-${dateStamp}.zip`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      globalThis.URL.revokeObjectURL(url);
+
+      setSuccess(
+        fallidas.length > 0
+          ? `ZIP generado con ${generadas} orden(es). No se pudieron incluir: ${fallidas.slice(0, 3).join(", ")}${fallidas.length > 3 ? "…" : ""}.`
+          : `ZIP generado con ${generadas} orden(es) firmada(s).`
+      );
+    } catch {
+      setError("No se pudo generar el ZIP de órdenes.");
+    } finally {
+      setIsZippingPng(false);
+    }
+  };
+
+  // Informe tecnico de mantenimientos preventivos (agrupado por tipo de equipo, con la
+  // imagen de cada orden aprobada como evidencia). Se genera en el servidor porque necesita
+  // recorrer TODAS las ordenes aprobadas del periodo, no solo las que trae la tabla visible.
+  const generarReporteTecnico = async () => {
+    if (generandoReporteTecnico) return;
+
+    if (!reportEntidadIds.length) {
+      setError("Selecciona al menos una entidad para el informe técnico.");
+      setSuccess("");
+      return;
+    }
+    if (!reportPeriodo) {
+      setError("Selecciona el mes del informe técnico.");
+      setSuccess("");
+      return;
+    }
+    if (!reportDirigidoA.trim()) {
+      setError("Indica a quién va dirigido el informe.");
+      setSuccess("");
+      return;
+    }
+    if (!reportCiudad.trim()) {
+      setError("Indica la ciudad del informe.");
+      setSuccess("");
+      return;
+    }
+
+    const [year, month] = reportPeriodo.split("-");
+    const [categoriaSeleccionada, reportCategoria] = reportTipoInforme.split("|");
+    const reportCategoriaActivo = categoriaSeleccionada === "general" ? "" : categoriaSeleccionada;
+
+    setError("");
+    setSuccess("");
+    setGenerandoReporteTecnico(true);
+    try {
+      const response = await httpClient.get("/api/reportes/tecnico-preventivos", {
+        params: {
+          entidadIds: reportEntidadIds.join(","),
+          year,
+          month: Number(month),
+          dirigidoA: reportDirigidoA.trim(),
+          ciudad: reportCiudad.trim(),
+          categoria: reportCategoria,
+          categoriaActivo: reportCategoriaActivo
+        },
+        // Timeout largo: el servidor genera una imagen de evidencia por cada
+        // orden, una por una, asi que con muchas ordenes esto puede tardar
+        // varios minutos, muy por encima del limite por defecto (30s). Sin
+        // esto, el navegador aborta la descarga aunque el servidor si termine.
+        responseType: "blob",
+        timeout: 600000
+      });
+
+      const disposition = response.headers?.["content-disposition"] || "";
+      const match = disposition.match(/filename="?([^";]+)"?/);
+      const nombreArchivo = match?.[1] || `Reporte-Tecnico-Preventivos-${reportPeriodo}.pdf`;
+
+      const url = globalThis.URL.createObjectURL(response.data);
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", nombreArchivo);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      globalThis.URL.revokeObjectURL(url);
+      setSuccess("Informe técnico generado y descargado.");
+    } catch (err) {
+      if (err?.response?.data instanceof Blob) {
+        try {
+          const text = await err.response.data.text();
+          const parsed = JSON.parse(text);
+          setError(parsed?.message || parsed?.error || "No se pudo generar el informe técnico.");
+        } catch {
+          setError("No se pudo generar el informe técnico.");
+        }
+      } else {
+        setError(err?.response?.data?.message || "No se pudo generar el informe técnico.");
+      }
+    } finally {
+      setGenerandoReporteTecnico(false);
+    }
+  };
+
   const selectedOrdenBackup = useMemo(() => {
     if (!selectedOrden?.id) return null;
     try {
@@ -1356,7 +1574,90 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
         >
           {isZipping ? "Generando ZIP..." : "Descargar ZIP firmadas"}
         </button>
+        <button
+          type="button"
+          className="btn-action ordenes-export-button"
+          onClick={descargarZipFirmadasPng}
+          disabled={isZippingPng || filteredOrdenes.filter((item) => item.firmada).length === 0}
+          title="Descargar ZIP con el PNG de las órdenes firmadas (o de las seleccionadas)"
+        >
+          {isZippingPng ? "Generando ZIP..." : "Descargar ZIP firmadas (PNG)"}
+        </button>
       </div>
+
+      {canGenerarReporteTecnico && (
+        <div className="ordenes-reporte-tecnico">
+          <h3>Informe técnico gerencial de mantenimientos</h3>
+          <p>
+            Genera informes técnicos separados por tipo de mantenimiento. Puedes elegir el informe
+            general existente o generar específicamente el preventivo o correctivo de aires
+            acondicionados. Marca una o varias entidades para un informe consolidado.
+          </p>
+          <div className="ordenes-reporte-tecnico-entidades">
+            {reportEntidades.map((entidad) => {
+              const idStr = String(entidad.id);
+              const marcada = reportEntidadIds.includes(idStr);
+              return (
+                <label key={entidad.id} className="ordenes-reporte-tecnico-entidad-item">
+                  <input
+                    type="checkbox"
+                    checked={marcada}
+                    onChange={(event) => {
+                      setReportEntidadIds((prev) =>
+                        event.target.checked
+                          ? [...prev, idStr]
+                          : prev.filter((id) => id !== idStr)
+                      );
+                    }}
+                  />
+                  {entidad.nombre}
+                </label>
+              );
+            })}
+          </div>
+          <div className="ordenes-reporte-tecnico-campos">
+            <select
+              className="search-input"
+              value={reportTipoInforme}
+              onChange={(event) => setReportTipoInforme(event.target.value)}
+              aria-label="Tipo de informe técnico"
+            >
+              <option value="general|preventivo">Informe técnico general - Preventivos</option>
+              <option value="general|correctivo">Informe técnico general - Correctivos</option>
+              <option value="Aires acondicionados|preventivo">Aires acondicionados - Preventivos</option>
+              <option value="Aires acondicionados|correctivo">Aires acondicionados - Correctivos</option>
+            </select>
+            <input
+              type="month"
+              className="search-input"
+              value={reportPeriodo}
+              onChange={(event) => setReportPeriodo(event.target.value)}
+            />
+            <input
+              type="text"
+              className="search-input"
+              placeholder="Dirigido a (ej: Municipio de Bello)"
+              value={reportDirigidoA}
+              onChange={(event) => setReportDirigidoA(event.target.value)}
+            />
+            <input
+              type="text"
+              className="search-input"
+              placeholder="Ciudad (ej: Bello, Antioquia)"
+              value={reportCiudad}
+              onChange={(event) => setReportCiudad(event.target.value)}
+            />
+            <button
+              type="button"
+              className="btn-action"
+              onClick={generarReporteTecnico}
+              disabled={generandoReporteTecnico}
+            >
+              {generandoReporteTecnico ? "Generando informe..." : "Generar informe PDF"}
+            </button>
+          </div>
+        </div>
+      )}
 
       {filteredOrdenes.length === 0 ? (
         <div className="no-data">
@@ -1477,6 +1778,14 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
                   </button>
                   <button
                     className="btn-action"
+                    onClick={() => descargarOrdenPng(orden)}
+                    disabled={downloadingId === orden.id}
+                    title="Descargar PNG"
+                  >
+                    {downloadingId === orden.id ? "..." : "PNG"}
+                  </button>
+                  <button
+                    className="btn-action"
                     onClick={() => imprimirOrden(orden)}
                     disabled={downloadingId === orden.id}
                     title="Imprimir"
@@ -1566,6 +1875,9 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
             <div className="ordenes-detail-actions">
               <button className="btn-action" onClick={() => descargarOrden(selectedOrden)}>
                 Descargar PDF
+              </button>
+              <button className="btn-action" onClick={() => descargarOrdenPng(selectedOrden)}>
+                Descargar PNG
               </button>
               <button className="btn-action" onClick={() => imprimirOrden(selectedOrden)}>
                 Imprimir

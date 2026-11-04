@@ -143,7 +143,7 @@ export default function Home({ selectedEntidadId, selectedEntidadNombre }) {
   const isAdmin = hasPermission(currentUser, "ADMIN_TOTAL");
   // Chequeo directo (sin el atajo de ADMIN_TOTAL de hasPermission): solo debe activarse
   // para quien realmente tiene el permiso de interventor asignado.
-  const isInterventor = Array.isArray(currentUser?.permisos) && currentUser.permisos.includes("FIRMAR_ORDEN_INTERVENTOR");
+  const isInterventor = Array.isArray(currentUser?.permisos) && (currentUser.permisos.includes("FIRMAR_ORDEN_INTERVENTOR") || currentUser.permisos.includes("FIRMAR_ORDEN_INTERVENTOR_AIRE"));
   const [ordenesPendientesInterventor, setOrdenesPendientesInterventor] = useState([]);
   const [isLoadingOrdenesInterventor, setIsLoadingOrdenesInterventor] = useState(false);
   const entidadActivaId = String(selectedEntidadId ?? "").trim();

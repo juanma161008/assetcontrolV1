@@ -5,7 +5,12 @@ const getRequestId = (req) => {
   if (typeof headerValue === "string" && headerValue.trim().length > 0) {
     return headerValue.trim();
   }
-  return crypto.randomUUID();
+  if (typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+
+  // Node versions without randomUUID still provide cryptographic random bytes.
+  return crypto.randomBytes(16).toString("hex");
 };
 
 export default function requestContext(req, res, next) {

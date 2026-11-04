@@ -82,6 +82,19 @@ const normalizeSearchValue = (value = "") =>
     .replace(/[\u0300-\u036f]/g, "")
     .trim();
 const normalizeImportKey = (value = "") => normalizeSearchValue(value).replace(/[^a-z0-9]/g, "");
+const normalizeLocationText = (value = "") => {
+  const seen = new Set();
+  return String(value ?? "")
+    .split(/[,;\n]+/)
+    .map((part) => part.trim())
+    .filter((part) => {
+      const key = normalizeSearchValue(part);
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .join(", ");
+};
 const toText = (value = "") => String(value ?? "").trim();
 const normalizeStatusToken = (value = "") => normalizeImportKey(value);
 const isActivoFueraServicio = (activo = {}) =>
@@ -121,15 +134,15 @@ const normalizeCamposEspecificos = (value) => {
 const IMPORT_ACCEPT = ".xlsm,.xlsx,.xls,.csv";
 const MENU_ALL_CATEGORY = "all";
 const IMPORT_FIELD_ALIASES = {
-  entidad_id: ["entidadid", "identidad", "entidad", "sede"],
-  numeroReporte: ["numeroreporte", "reporte", "nroreporte", "codigo", "codigoactivo"],
-  activo: ["activo", "codigoactivo", "codigoequipo"],
-  categoria_activo: ["categoriaactivo", "categoria", "clasificacion", "familia", "linea"],
-  serial: ["serial"],
-  nombre: ["nombre", "nombredelequipo", "nombreequipo"],
+  entidad_id: ["entidadid", "identidad", "entidad", "nombreentidad", "cliente"],
+  numeroReporte: ["numeroreporte", "reporte", "nroreporte", "codigo", "codigoactivo", "codigoactivoaire", "codigoequipo", "identificador"],
+  activo: ["activo", "placa", "noactivo", "idactivo", "codigoactivo", "codigoequipo", "codigoactivoaire", "identificador"],
+  categoria_activo: ["categoriaactivo", "categoria", "clasificacion", "familia", "linea", "tipoactivo"],
+  serial: ["serial", "serie", "numerodeserie", "nroserie"],
+  nombre: ["nombre", "nombredelequipo", "nombreequipo", "nombreactivo", "descripcionactivo", "descripcionequipo"],
   areaPrincipal: ["areaprincipal", "areaprincip", "areaprincipa", "areaprincipa1", "area"],
   areaSecundaria: ["areasecundaria", "areasecunda", "areasecund", "secundaria"],
-  equipo: ["equipo", "tipoequipo"],
+  equipo: ["equipo", "equipoaire", "aire", "aireacondicionado", "tipoequipo", "tipoactivo", "tipodeequipo", "tipoaireacondicionado", "sistema"],
   marca: ["marca"],
   modelo: ["modelo"],
   procesador: ["procesador", "procesado", "procesadoi", "cpu"],
@@ -223,6 +236,24 @@ const OS_SYNONYMS = {
 const getCategoriaBadgeClassName = (categoria = "") =>
   `categoria-${normalizeImportKey(normalizeCategoriaActivo(categoria) || "sin-categoria")}`;
 
+const getActivoCategory = (activo = {}) => {
+  const categoriaGuardada = normalizeCategoriaActivo(
+    activo.categoria_activo ?? activo.categoriaActivo ?? activo.categoria ?? ""
+  );
+  if (categoriaGuardada === "Aires acondicionados") return categoriaGuardada;
+
+  const equipo = `${activo.equipo || ""} ${activo.nombre || ""} ${activo.activo || ""}`;
+  const details = activo.campos_especificos || activo.camposEspecificos || {};
+  if (
+    inferCategoriaActivo({ equipo, campos_especificos: details }) === "Aires acondicionados" ||
+    details.ubicacion || details.conector || details.observaciones || details.capacidad_btu
+  ) {
+    return "Aires acondicionados";
+  }
+
+  return categoriaGuardada || inferCategoriaActivo(activo);
+};
+
 const REPORT_COLUMNS = [
   { key: "consecutivo", label: "Id" },
   { key: "activo", label: "Activo" },
@@ -238,7 +269,14 @@ const REPORT_COLUMNS = [
   { key: "tipoDisco", label: "Tipo de disco" },
   { key: "capacidad", label: "Capacidad" },
   { key: "estado", label: "Estado" },
-  { key: "fechaRegistro", label: "Fecha registro" }
+  { key: "fechaRegistro", label: "Fecha registro" },
+  { key: "capacidadBtu", label: "Capacidad BTU" },
+  { key: "refrigerante", label: "Refrigerante" },
+  { key: "voltaje", label: "Voltaje" },
+  { key: "tipoAire", label: "Tipo de aire" },
+  { key: "ubicacionAire", label: "Ubicación del aire" },
+  { key: "conectorAire", label: "Conector / potencia" },
+  { key: "observacionesAire", label: "Observaciones del aire" }
 ];
 
 const COLUMN_FILTER_LABELS = {
@@ -447,9 +485,7 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
       areaSecundaria: raw.areaSecundaria ?? raw.areasecundaria ?? "",
       tipoRam: normalizeCatalogInline(tipoRamRaw, OPTIONS.tipoRam, RAM_TYPE_SYNONYMS),
       tipoDisco: normalizeCatalogInline(tipoDiscoRaw, OPTIONS.tipoDisco, DISK_TYPE_SYNONYMS),
-      categoria_activo:
-        normalizeCategoriaActivo(raw.categoria_activo ?? raw.categoriaActivo ?? raw.categoria ?? "") ||
-        inferCategoriaActivo(raw),
+      categoria_activo: getActivoCategory(raw),
       campos_especificos: normalizeCamposEspecificos(
         raw.campos_especificos ?? raw.camposEspecificos ?? raw.detalles ?? {}
       ),
@@ -540,7 +576,7 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
   const activosCategoriaOptions = useMemo(() => {
     const source = Array.isArray(activosFiltradosPorEntidad) ? activosFiltradosPorEntidad : [];
     const inferredOptions = source
-      .map((item) => inferCategoriaActivo(item))
+      .map((item) => getActivoCategory(item))
       .filter(Boolean);
 
     return Array.from(
@@ -623,10 +659,11 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
       disponibles: source.filter((item) => normalizeStatusToken(item.estado) === "disponible"),
       mantenimiento: source.filter((item) => normalizeStatusToken(item.estado) === "mantenimiento"),
       fueraServicio: source.filter((item) => normalizeStatusToken(item.estado) === "fueradeservicio"),
-      trabajo: source.filter((item) => inferCategoriaActivo(item) === "Equipo de trabajo"),
-      impresion: source.filter((item) => inferCategoriaActivo(item) === "Impresora / Escaner"),
-      infraestructura: source.filter((item) => inferCategoriaActivo(item) === "Infraestructura"),
-      telefonia: source.filter((item) => inferCategoriaActivo(item) === "Telefono")
+      trabajo: source.filter((item) => getActivoCategory(item) === "Equipo de trabajo"),
+      impresion: source.filter((item) => getActivoCategory(item) === "Impresora / Escaner"),
+      infraestructura: source.filter((item) => getActivoCategory(item) === "Infraestructura"),
+      telefonia: source.filter((item) => getActivoCategory(item) === "Telefono"),
+      airesAcondicionados: source.filter((item) => getActivoCategory(item) === "Aires acondicionados")
     };
   }, [activosFiltradosPorEntidad]);
 
@@ -639,7 +676,8 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
       trabajo: activosDashboardGroups.trabajo.length,
       impresion: activosDashboardGroups.impresion.length,
       infraestructura: activosDashboardGroups.infraestructura.length,
-      telefonia: activosDashboardGroups.telefonia.length
+      telefonia: activosDashboardGroups.telefonia.length,
+      airesAcondicionados: activosDashboardGroups.airesAcondicionados.length
     };
   }, [activosDashboardGroups]);
 
@@ -691,6 +729,12 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
       description: "Telefonia IP, moviles corporativos y accesorios de voz.",
       count: activosDashboardSummary.telefonia,
       tone: "success"
+    },
+    airesAcondicionados: {
+      title: "Aires acondicionados",
+      description: "Equipos de climatizacion registrados para mantenimiento y seguimiento.",
+      count: activosDashboardSummary.airesAcondicionados,
+      tone: "info"
     }
   }), [activosDashboardSummary]);
 
@@ -783,7 +827,9 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
   const shouldShowActivosContent = Boolean(categoriaMenu);
   const categoriaMenuFilter =
     categoriaMenu && categoriaMenu !== MENU_ALL_CATEGORY ? normalizeCategoriaActivo(categoriaMenu) : "";
-  const modalCategoriaProfile = modalActivo ? getCategoriaProfile(inferCategoriaActivo(modalActivo)) : null;
+  const isAiresAcondicionadosView = categoriaMenuFilter === "Aires acondicionados";
+  const modalCategoriaActiva = modalActivo ? getActivoCategory(modalActivo) : "";
+  const modalCategoriaProfile = modalActivo ? getCategoriaProfile(modalCategoriaActiva) : null;
   const modalExtraFields = modalCategoriaProfile?.extraFields || [];
   const modalCamposEspecificos =
     modalActivo?.campos_especificos && typeof modalActivo.campos_especificos === "object"
@@ -955,11 +1001,28 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
       { label: "Fecha de registro", value: formatFecha(modalActivo.created_at) }
     ]
     : [];
+  const modalInfoRowsVisible = modalInfoRows.filter((row) => {
+    const computeFieldLabels = [
+      "Procesador",
+      "Tipo RAM",
+      "Capacidad RAM",
+      "Tipo disco",
+      "Capacidad disco",
+      "Sistema operativo"
+    ];
+    if (!modalCategoriaProfile?.showsComputeFields && computeFieldLabels.includes(row.label)) return false;
+    if (modalCategoriaActiva === "Aires acondicionados" && row.label === "Área principal") return false;
+    return true;
+  });
 
   const modalExtraRows = modalExtraFields.map((field) => ({
     key: field.key,
     label: field.label,
-    value: modalCamposEspecificos[field.key] || "-"
+    value: field.key === "ubicacion"
+      ? normalizeLocationText(modalCamposEspecificos.ubicacion || modalActivo?.areaPrincipal || "") || "-"
+      : field.key === "capacidad_btu"
+        ? modalCamposEspecificos.capacidad_btu || modalActivo?.nombre?.match(/[\d.,]+\s*BTU/i)?.[0] || "-"
+        : modalCamposEspecificos[field.key] || "-"
   }));
 
   const buildReportRows = (source = []) => {
@@ -968,7 +1031,7 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
       consecutivo: obtenerConsecutivoActivo(item.id),
       activo: item.activo || "-",
       nombre: item.nombre || "-",
-      categoria: inferCategoriaActivo(item),
+      categoria: getActivoCategory(item),
       entidad: obtenerNombreEntidad(item),
       equipo: item.equipo || "-",
       marca: item.marca || "-",
@@ -979,7 +1042,14 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
       tipoDisco: item.tipoDisco || "-",
       capacidad: item.hdd || "-",
       estado: item.estado || "-",
-      fechaRegistro: formatFecha(item.created_at || item.updated_at || item.fecha_adquisicion)
+      fechaRegistro: formatFecha(item.created_at || item.updated_at || item.fecha_adquisicion),
+      capacidadBtu: item.campos_especificos?.capacidad_btu || "-",
+      refrigerante: item.campos_especificos?.refrigerante || "-",
+      voltaje: item.campos_especificos?.voltaje || "-",
+      tipoAire: item.campos_especificos?.tipo_aire || "-",
+      ubicacionAire: item.campos_especificos?.ubicacion || "-",
+      conectorAire: item.campos_especificos?.conector || "-",
+      observacionesAire: item.campos_especificos?.observaciones || "-"
     }));
   };
 
@@ -1329,6 +1399,7 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
     if (!key) return;
     setForm((prev) => ({
       ...prev,
+      ...(key === "ubicacion" ? { areaPrincipal: value } : {}),
       campos_especificos: {
         ...(prev.campos_especificos || {}),
         [key]: value
@@ -1429,6 +1500,7 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
       categoria_activo: "categoría",
       entidad_id: "entidad",
       areaPrincipal: "área principal",
+      activo: "placa/código del activo",
       equipo: "tipo de equipo",
       marca: "marca",
       modelo: "modelo",
@@ -1455,22 +1527,24 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
       return false;
     }
 
-    const normalizedPrimary = normalizeSearchValue(form.areaPrincipal || "");
-    const primaryMatches = primaryAreaOptions.some(
-      (item) => normalizeSearchValue(item) === normalizedPrimary
-    );
-    if (!primaryMatches) {
-      setError("El área principal debe estar configurada por la entidad seleccionada");
-      return false;
-    }
+    if (normalizeCategoriaActivo(form.categoria_activo) !== "Aires acondicionados") {
+      const normalizedPrimary = normalizeSearchValue(form.areaPrincipal || "");
+      const primaryMatches = primaryAreaOptions.some(
+        (item) => normalizeSearchValue(item) === normalizedPrimary
+      );
+      if (!primaryMatches) {
+        setError("El área principal debe estar configurada por la entidad seleccionada");
+        return false;
+      }
 
-    const normalizedSecondary = normalizeSearchValue(form.areaSecundaria || "");
-    const secondaryMatches = secondaryAreaOptions.some(
-      (item) => normalizeSearchValue(item) === normalizedSecondary
-    );
-    if (form.areaSecundaria && !secondaryMatches) {
-      setError("El área secundaria debe estar configurada por la entidad seleccionada");
-      return false;
+      const normalizedSecondary = normalizeSearchValue(form.areaSecundaria || "");
+      const secondaryMatches = secondaryAreaOptions.some(
+        (item) => normalizeSearchValue(item) === normalizedSecondary
+      );
+      if (form.areaSecundaria && !secondaryMatches) {
+        setError("El área secundaria debe estar configurada por la entidad seleccionada");
+        return false;
+      }
     }
 
     const normalizedActivo = String(form.activo || "").trim().toLowerCase();
@@ -1506,7 +1580,7 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
       activo: String(form.activo || "").trim(),
       serial: String(form.serial || "").trim().toUpperCase(),
       nombre: String(form.nombre || "").trim().toUpperCase(),
-      areaPrincipal: String(form.areaPrincipal || "").trim(),
+      areaPrincipal: categoriaActivaPayload === "Aires acondicionados" ? "" : String(form.areaPrincipal || "").trim(),
       areaSecundaria: String(form.areaSecundaria || "").trim(),
       equipo: String(form.equipo || "").trim(),
       marca: String(form.marca || "").trim(),
@@ -1632,7 +1706,8 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
     const entidadByName = resolveEntidadIdFromName(entidadRaw);
     const entidadId = entidadById || entidadByName || toPositiveInteger(defaultEntidadId);
     const entidadSeleccionada = entidadPorId[String(entidadId || "")] || null;
-    const sede = toText(entidadSeleccionada.nombre || entidadRaw);
+    const sedeImportada = getImportValueByAliases(normalizedRow, ["sede", "sucursal", "centro", "sedeasistencial"]);
+    const sede = toText(sedeImportada || entidadSeleccionada?.nombre || entidadRaw);
     const numeroReporteRaw = getImportValueByAliases(normalizedRow, IMPORT_FIELD_ALIASES.numeroReporte);
     const activoRaw = getImportValueByAliases(normalizedRow, IMPORT_FIELD_ALIASES.activo);
     const categoriaRaw = getImportValueByAliases(normalizedRow, IMPORT_FIELD_ALIASES.categoria_activo);
@@ -1650,13 +1725,24 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
     const fechaAdquisicionRaw = getImportValueByAliases(normalizedRow, IMPORT_FIELD_ALIASES.fecha_adquisicion);
     const marcaRaw = getImportValueByAliases(normalizedRow, IMPORT_FIELD_ALIASES.marca);
     const modeloRaw = getImportValueByAliases(normalizedRow, IMPORT_FIELD_ALIASES.modelo);
-    const equipoRaw = getImportValueByAliases(normalizedRow, IMPORT_FIELD_ALIASES.equipo);
+    const equipoImportado = getImportValueByAliases(normalizedRow, IMPORT_FIELD_ALIASES.equipo);
+    const equipoRaw = equipoImportado || (/aire|hvac|minisplit|split|cassette|climatiz/i.test(String(tipoGenericoRaw || "")) ? tipoGenericoRaw : "");
     const procesadorRaw = getImportValueByAliases(normalizedRow, IMPORT_FIELD_ALIASES.procesador);
     const serialRaw = getImportValueByAliases(normalizedRow, IMPORT_FIELD_ALIASES.serial);
     const vidaUtilRaw = getImportValueByAliases(normalizedRow, IMPORT_FIELD_ALIASES.vida_util_anios);
     const vidaUtil = toPositiveInteger(String(vidaUtilRaw).replace(/[^\d]/g, ""));
-    const areaPrincipalCatalog = Array.isArray(entidadSeleccionada.areas_primarias) ? entidadSeleccionada.areas_primarias : [];
-    const areaSecundariaCatalog = Array.isArray(entidadSeleccionada.areas_secundarias) ? entidadSeleccionada.areas_secundarias : [];
+    const camposEspecificos = {
+      capacidad_btu: getImportValueByAliases(normalizedRow, ["capacidadbtu", "btu", "capacidadenbtu", "capacidadrefrigeracion"]) ||
+        String(getImportValueByAliases(normalizedRow, IMPORT_FIELD_ALIASES.nombre) || "").match(/([\d.,]+\s*bt[uú])/i)?.[1] || "",
+      refrigerante: getImportValueByAliases(normalizedRow, ["refrigerante", "tiporefrigerante", "gasrefrigerante", "gas"]),
+      voltaje: getImportValueByAliases(normalizedRow, ["voltaje", "tension", "voltios", "alimentacionelectrica"]),
+      tipo_aire: getImportValueByAliases(normalizedRow, ["tipoaire", "tecnologiaaire", "inverter", "tiposistema"]),
+      ubicacion: getImportValueByAliases(normalizedRow, ["ubicacion", "ubicacioninstalacion", "localizacion"]),
+      conector: getImportValueByAliases(normalizedRow, ["konector", "conector", "conectores", "potenciaconsumo", "potencia"]),
+      observaciones: getImportValueByAliases(normalizedRow, ["observaciones", "observacion", "notas", "comentarios"])
+    };
+    const areaPrincipalCatalog = Array.isArray(entidadSeleccionada?.areas_primarias) ? entidadSeleccionada.areas_primarias : [];
+    const areaSecundariaCatalog = Array.isArray(entidadSeleccionada?.areas_secundarias) ? entidadSeleccionada.areas_secundarias : [];
     const inferTipoRam = (value = "") => {
       const normalized = normalizeImportKey(value);
       if (!normalized) return "";
@@ -1674,9 +1760,16 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
     const activo = normalizeProperCaseValue(activoRaw || numeroReporteRaw);
     const equipoToken = normalizeImportKey(equipoRaw);
     const puedeConservarNombre = EQUIPO_TIPO_CAN_KEEP_NAME.some((tipo) => equipoToken.includes(tipo));
-    const nombreBase = puedeConservarNombre
+    let nombreBase = puedeConservarNombre
       ? (nombreRaw || activoRaw || numeroReporteRaw)
       : (equipoRaw || nombreRaw || activoRaw || numeroReporteRaw);
+    let equipo = normalizeProperCaseValue(equipoRaw);
+    const isHvac = normalizeCategoriaActivo(categoriaRaw) === "Aires acondicionados" ||
+      inferCategoriaActivo({ equipo: equipoRaw, nombre: nombreRaw, activo: activoRaw, campos_especificos: camposEspecificos }) === "Aires acondicionados";
+    if (isHvac) {
+      equipo ||= normalizeProperCaseValue(nombreRaw) || "Aire acondicionado";
+      nombreBase ||= modeloRaw || serialRaw || equipo;
+    }
     const nombre = normalizeUppercaseValue(nombreBase);
     const serial = normalizeUppercaseValue(serialRaw);
     const categoria_activo =
@@ -1702,9 +1795,9 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
       activo,
       serial,
       nombre,
-      areaPrincipal: normalizeAreaByCatalog(areaPrincipalRaw, areaPrincipalCatalog),
+      areaPrincipal: normalizeAreaByCatalog(areaPrincipalRaw || camposEspecificos.ubicacion, areaPrincipalCatalog),
       areaSecundaria: normalizeAreaByCatalog(areaSecundariaRaw, areaSecundariaCatalog),
-      equipo: normalizeProperCaseValue(equipoRaw),
+      equipo,
       marca: normalizeProperCaseValue(marcaRaw),
       modelo: toText(modeloRaw),
       procesador: normalizeProperCaseValue(procesadorRaw),
@@ -1713,10 +1806,15 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
       tipoDisco: normalizeCatalogValue(tipoDiscoResolved, OPTIONS.tipoDisco, DISK_TYPE_SYNONYMS),
       hdd: normalizeCatalogValue(hddRaw, OPTIONS.hdd, DISK_CAPACITY_SYNONYMS),
       os: normalizeCatalogValue(osRaw, OPTIONS.os, OS_SYNONYMS),
-      estado: normalizeCatalogValue(estadoRaw, OPTIONS.estado) || "Disponible",
+      estado: normalizeImportKey(estadoRaw) === "activo"
+        ? "Disponible"
+        : normalizeCatalogValue(estadoRaw, OPTIONS.estado) || "Disponible",
       ciclo_vida_etapa: normalizeCatalogValue(cicloVidaRaw, OPTIONS.cicloVida),
       fecha_adquisicion: normalizeDateValue(fechaAdquisicionRaw),
-      vida_util_anios: vidaUtil || null
+      vida_util_anios: vidaUtil || null,
+      campos_especificos: Object.fromEntries(
+        Object.entries(camposEspecificos).filter(([, value]) => toText(value))
+      )
     };
   }, [
     entidadPorId,
@@ -1791,7 +1889,7 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
       const response = await httpClient.post("/api/activos/import", {
         activos: activosImport,
         defaultEntidadId
-      });
+      }, { timeout: 180000 });
 
       const data = response.data.data || {};
       const total = Number(data.total || activosImport.length);
@@ -1817,7 +1915,12 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
         setSuccess(`Importacion completada. Creados ${creados} activos.${detalleDuplicados}`);
       }
     } catch (err) {
-      const message = err?.response?.data?.message || err?.response?.data?.error || "Error al importar archivo";
+      const isTimeout = err?.code === "ECONNABORTED" || err?.code === "ETIMEDOUT";
+      const message = err?.response?.data?.message ||
+        err?.response?.data?.error ||
+        (isTimeout
+          ? "La importación está tardando más de lo esperado. Revisa los activos antes de volver a importar para evitar duplicados."
+          : err?.message || "Error al importar archivo");
       setError(message);
     } finally {
       setIsImporting(false);
@@ -2124,7 +2227,7 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
       ? activosFiltradosPorEntidad.filter((item) => buildSearchIndex(item).includes(term))
       : [...activosFiltradosPorEntidad];
     const filteredByControls = source.filter((item) => {
-      if (categoriaMenuFilter && inferCategoriaActivo(item) !== categoriaMenuFilter) {
+      if (categoriaMenuFilter && getActivoCategory(item) !== categoriaMenuFilter) {
         return false;
       }
       if (
@@ -2137,7 +2240,7 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
       if (
         !categoriaMenuFilter &&
         activosFilterCategoria &&
-        normalizeSearchValue(inferCategoriaActivo(item)) !== normalizeSearchValue(activosFilterCategoria)
+        normalizeSearchValue(getActivoCategory(item)) !== normalizeSearchValue(activosFilterCategoria)
       ) {
         return false;
       }
@@ -2180,7 +2283,7 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
 
       if (
         normalizedColumnFilters.categoria &&
-        !normalizeSearchValue(inferCategoriaActivo(item)).includes(normalizedColumnFilters.categoria)
+        !normalizeSearchValue(getActivoCategory(item)).includes(normalizedColumnFilters.categoria)
       ) {
         return false;
       }
@@ -2508,11 +2611,15 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
       source = selectedActivos;
     }
 
+    const sourceByCategory = Array.isArray(source)
+      ? source.filter((item) => getActivoCategory(item) === categoriaMenuFilter)
+      : [];
+
     return {
       ...option,
-      source: Array.isArray(source) ? source : []
+      source: categoriaMenuFilter ? sourceByCategory : (Array.isArray(source) ? source : [])
     };
-  }, [exportScope, filteredActivos, activosFiltradosPorEntidad, selectedActivos]);
+  }, [exportScope, filteredActivos, activosFiltradosPorEntidad, selectedActivos, categoriaMenuFilter]);
 
   const exportScopeCounts = useMemo(() => {
     return {
@@ -3028,136 +3135,42 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
               <th>Marca</th>
               <th>Modelo</th>
               <th>Serial</th>
-              <th>Área principal</th>
-              <th>Área secundaria</th>
-              <th>Tipo De Disco</th>
-              <th>Capacidad</th>
+              {!isAiresAcondicionadosView && <th>Área principal</th>}
+              {!isAiresAcondicionadosView && <th>Área secundaria</th>}
+              {isAiresAcondicionadosView ? (
+                <>
+                  <th>Capacidad BTU</th>
+                  <th>Refrigerante</th>
+                  <th>Conector / potencia</th>
+                </>
+              ) : (
+                <>
+                  <th>Tipo De Disco</th>
+                  <th>Capacidad</th>
+                </>
+              )}
               <th>Estado</th>
               <th>Acciones</th>
             </tr>
             {showColumnFilters && (
             <tr className="activos-filters-row">
               {canSelectRows && <th />}
-              <th>
-                <input
-                  type="text"
-                  className="activos-column-filter"
-                  placeholder="Filtrar Id"
-                  value={columnFilters.id}
-                  onChange={(event) => updateColumnFilter("id", event.target.value)}
-                  aria-label="Filtrar por Id"
-                />
-              </th>
-              <th>
-                <input
-                  type="text"
-                  className="activos-column-filter"
-                  placeholder="Filtrar activo"
-                  value={columnFilters.activo}
-                  onChange={(event) => updateColumnFilter("activo", event.target.value)}
-                  aria-label="Filtrar por activo"
-                />
-              </th>
-              <th>
-                <input
-                  type="text"
-                  className="activos-column-filter"
-                  placeholder="Filtrar categoría"
-                  value={columnFilters.categoria}
-                  onChange={(event) => updateColumnFilter("categoria", event.target.value)}
-                  aria-label="Filtrar por categoría"
-                />
-              </th>
-              <th>
-                <input
-                  type="text"
-                  className="activos-column-filter"
-                  placeholder="Filtrar entidad"
-                  value={columnFilters.entidad}
-                  onChange={(event) => updateColumnFilter("entidad", event.target.value)}
-                  aria-label="Filtrar por entidad"
-                />
-              </th>
-              <th>
-                <input
-                  type="text"
-                  className="activos-column-filter"
-                  placeholder="Filtrar equipo"
-                  value={columnFilters.equipo}
-                  onChange={(event) => updateColumnFilter("equipo", event.target.value)}
-                  aria-label="Filtrar por equipo"
-                />
-              </th>
-              <th>
-                <input
-                  type="text"
-                  className="activos-column-filter"
-                  placeholder="Filtrar marca"
-                  value={columnFilters.marca}
-                  onChange={(event) => updateColumnFilter("marca", event.target.value)}
-                  aria-label="Filtrar por marca"
-                />
-              </th>
-              <th>
-                <input
-                  type="text"
-                  className="activos-column-filter"
-                  placeholder="Filtrar modelo"
-                  value={columnFilters.modelo}
-                  onChange={(event) => updateColumnFilter("modelo", event.target.value)}
-                  aria-label="Filtrar por modelo"
-                />
-              </th>
-              <th>
-                <input
-                  type="text"
-                  className="activos-column-filter"
-                  placeholder="Filtrar serial"
-                  value={columnFilters.serial}
-                  onChange={(event) => updateColumnFilter("serial", event.target.value)}
-                  aria-label="Filtrar por serial"
-                />
-              </th>
-              <th>
-                <input
-                  type="text"
-                  className="activos-column-filter"
-                  placeholder="Filtrar área principal"
-                  value={columnFilters.areaPrincipal}
-                  onChange={(event) => updateColumnFilter("areaPrincipal", event.target.value)}
-                  aria-label="Filtrar por área principal"
-                />
-              </th>
-              <th>
-                <input
-                  type="text"
-                  className="activos-column-filter"
-                  placeholder="Filtrar área secundaria"
-                  value={columnFilters.areaSecundaria}
-                  onChange={(event) => updateColumnFilter("areaSecundaria", event.target.value)}
-                  aria-label="Filtrar por área secundaria"
-                />
-              </th>
-              <th>
-                <input
-                  type="text"
-                  className="activos-column-filter"
-                  placeholder="Filtrar tipo"
-                  value={columnFilters.tipoDisco}
-                  onChange={(event) => updateColumnFilter("tipoDisco", event.target.value)}
-                  aria-label="Filtrar por tipo de disco"
-                />
-              </th>
-              <th>
-                <input
-                  type="text"
-                  className="activos-column-filter"
-                  placeholder="Filtrar capacidad"
-                  value={columnFilters.hdd}
-                  onChange={(event) => updateColumnFilter("hdd", event.target.value)}
-                  aria-label="Filtrar por capacidad"
-                />
-              </th>
+              <th><input type="text" className="activos-column-filter" placeholder="Filtrar Id" value={columnFilters.id} onChange={(event) => updateColumnFilter("id", event.target.value)} aria-label="Filtrar por Id" /></th>
+              <th><input type="text" className="activos-column-filter" placeholder="Filtrar activo" value={columnFilters.activo} onChange={(event) => updateColumnFilter("activo", event.target.value)} aria-label="Filtrar por activo" /></th>
+              <th><input type="text" className="activos-column-filter" placeholder="Filtrar categoría" value={columnFilters.categoria} onChange={(event) => updateColumnFilter("categoria", event.target.value)} aria-label="Filtrar por categoría" /></th>
+              <th><input type="text" className="activos-column-filter" placeholder="Filtrar entidad" value={columnFilters.entidad} onChange={(event) => updateColumnFilter("entidad", event.target.value)} aria-label="Filtrar por entidad" /></th>
+              <th><input type="text" className="activos-column-filter" placeholder="Filtrar equipo" value={columnFilters.equipo} onChange={(event) => updateColumnFilter("equipo", event.target.value)} aria-label="Filtrar por equipo" /></th>
+              <th><input type="text" className="activos-column-filter" placeholder="Filtrar marca" value={columnFilters.marca} onChange={(event) => updateColumnFilter("marca", event.target.value)} aria-label="Filtrar por marca" /></th>
+              <th><input type="text" className="activos-column-filter" placeholder="Filtrar modelo" value={columnFilters.modelo} onChange={(event) => updateColumnFilter("modelo", event.target.value)} aria-label="Filtrar por modelo" /></th>
+              <th><input type="text" className="activos-column-filter" placeholder="Filtrar serial" value={columnFilters.serial} onChange={(event) => updateColumnFilter("serial", event.target.value)} aria-label="Filtrar por serial" /></th>
+              {!isAiresAcondicionadosView && <>
+                <th><input type="text" className="activos-column-filter" placeholder="Filtrar área principal" value={columnFilters.areaPrincipal} onChange={(event) => updateColumnFilter("areaPrincipal", event.target.value)} aria-label="Filtrar por área principal" /></th>
+                <th><input type="text" className="activos-column-filter" placeholder="Filtrar área secundaria" value={columnFilters.areaSecundaria} onChange={(event) => updateColumnFilter("areaSecundaria", event.target.value)} aria-label="Filtrar por área secundaria" /></th>
+              </>}
+              {isAiresAcondicionadosView ? <><th /><th /><th /></> : <>
+                <th><input type="text" className="activos-column-filter" placeholder="Filtrar tipo" value={columnFilters.tipoDisco} onChange={(event) => updateColumnFilter("tipoDisco", event.target.value)} aria-label="Filtrar por tipo de disco" /></th>
+                <th><input type="text" className="activos-column-filter" placeholder="Filtrar capacidad" value={columnFilters.hdd} onChange={(event) => updateColumnFilter("hdd", event.target.value)} aria-label="Filtrar por capacidad" /></th>
+              </>}
               <th>
                 <input
                   type="text"
@@ -3175,7 +3188,7 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
           <tbody>
             {filteredActivos.length === 0 ? (
               <tr>
-                <td colSpan={canSelectRows ? 15 : 14} className="no-data">No hay activos para mostrar</td>
+                <td colSpan={(canSelectRows ? 15 : 14) - (isAiresAcondicionadosView ? 1 : 0)} className="no-data">No hay activos para mostrar</td>
               </tr>
             ) : (
               filteredActivos.map((item) => {
@@ -3211,8 +3224,8 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
                   <td>{obtenerConsecutivoActivo(item.id)}</td>
                   <td>{item.activo || item.nombre || "-"}</td>
                   <td>
-                    <span className={`categoria-badge ${getCategoriaBadgeClassName(inferCategoriaActivo(item))}`}>
-                      {inferCategoriaActivo(item)}
+                    <span className={`categoria-badge ${getCategoriaBadgeClassName(getActivoCategory(item))}`}>
+                      {getActivoCategory(item)}
                     </span>
                   </td>
                   <td><span className="sede-badge">{obtenerNombreEntidad(item)}</span></td>
@@ -3220,10 +3233,20 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
                   <td>{item.marca || "-"}</td>
                   <td>{item.modelo || "-"}</td>
                   <td>{item.serial || "-"}</td>
-                  <td>{item.areaPrincipal || "-"}</td>
-                  <td>{item.areaSecundaria || "-"}</td>
-                  <td><span className="tipo-disco-badge">{item.tipoDisco || "N/A"}</span></td>
-                  <td>{item.hdd || "N/A"}</td>
+                  {!isAiresAcondicionadosView && <td>{item.areaPrincipal || "-"}</td>}
+                  {!isAiresAcondicionadosView && <td>{item.areaSecundaria || "-"}</td>}
+                  {isAiresAcondicionadosView ? (
+                    <>
+                      <td>{item.campos_especificos?.capacidad_btu || item.nombre?.match(/[\d.,]+\s*BTU/i)?.[0] || "-"}</td>
+                      <td>{item.campos_especificos?.refrigerante || "-"}</td>
+                      <td>{item.campos_especificos?.conector || "-"}</td>
+                    </>
+                  ) : (
+                    <>
+                      <td><span className="tipo-disco-badge">{item.tipoDisco || "N/A"}</span></td>
+                      <td>{item.hdd || "N/A"}</td>
+                    </>
+                  )}
                   <td><span className={`estado-badge ${getEstadoClassName(item.estado)}`}>{item.estado || "-"}</span></td>
                   <td className="actions-cell">
                     {canModifyActivoRow && (
@@ -3608,13 +3631,20 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
                 </div>
 
                 <div className="form-row">
-                  <input name="activo" value={form.activo} onChange={handleChange} placeholder="Código del activo (opcional)" className="form-field" />
+                  <input
+                    name="activo"
+                    value={form.activo}
+                    onChange={handleChange}
+                    placeholder={categoriaActiva === "Aires acondicionados" ? "Placa / código del activo *" : "Código del activo (opcional)"}
+                    className="form-field"
+                    required={categoriaProfile.requiredFields.includes("activo")}
+                  />
                   {activoDuplicate && (
                     <small className="form-warning" style={{ color: "#b45309" }}>
                       {activoDuplicate.message}
                     </small>
                   )}
-                  <input name="serial" value={form.serial} onChange={handleChange} placeholder={categoriaProfile.requiredFields.includes("serial") ? "Serial *" : "Serial"} className="form-field" />
+                  <input name="serial" value={form.serial} onChange={handleChange} placeholder={categoriaProfile.requiredFields.includes("serial") ? "Serie / Serial *" : "Serial"} className="form-field" required={categoriaProfile.requiredFields.includes("serial")} />
                 </div>
                 <div className="form-row">
                   <input name="nombre" value={form.nombre} onChange={handleChange} placeholder="Nombre del equipo o dispositivo" className="form-field" />
@@ -3622,6 +3652,7 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
                     {OPTIONS.estado.map((item) => <option key={item} value={item}>{item}</option>)}
                   </select>
                 </div>
+                {categoriaActiva !== "Aires acondicionados" && (
                 <div className="form-row">
                   <select
                     name="areaPrincipal"
@@ -3657,6 +3688,7 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
                     ))}
                   </select>
                 </div>
+                )}
                 <div className="form-row">
                   <input name="marca" value={form.marca} onChange={handleChange} placeholder="Marca *" required className="form-field" />
                   <input name="modelo" value={form.modelo} onChange={handleChange} placeholder="Modelo *" required className="form-field" />
@@ -3695,20 +3727,32 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
                 )}
                 {categoriaProfile.extraFields && categoriaProfile.extraFields.length > 0 && (
                   <div className="form-section">
-                    <h3>Campos especificos por categoria</h3>
+                    <h3>{categoriaActiva === "Aires acondicionados" ? "Especificaciones del aire acondicionado" : "Campos específicos por categoría"}</h3>
                     <div className="form-row form-row-grid">
-                      {categoriaProfile.extraFields.map((field) => (
-                        <input
-                          key={`extra-field-${field.key}`}
-                          name={`extra__${field.key}`}
-                          value={form.campos_especificos?.[field.key] ?? ""}
-                          onChange={handleExtraFieldChange}
-                          placeholder={`${field.label}${field.required ? " *" : ""}`}
-                          className="form-field"
-                          disabled={isSubmitting}
-                          aria-label={field.label}
-                        />
-                      ))}
+                        {categoriaProfile.extraFields.map((field) => field.key === "observaciones" ? (
+                          <textarea
+                            key={`extra-field-${field.key}`}
+                            name={`extra__${field.key}`}
+                            value={form.campos_especificos?.[field.key] ?? ""}
+                            onChange={handleExtraFieldChange}
+                            placeholder={field.label}
+                            className="form-field"
+                            disabled={isSubmitting}
+                            aria-label={field.label}
+                            rows={3}
+                          />
+                        ) : (
+                          <input
+                            key={`extra-field-${field.key}`}
+                            name={`extra__${field.key}`}
+                            value={form.campos_especificos?.[field.key] ?? ""}
+                            onChange={handleExtraFieldChange}
+                            placeholder={`${field.label}${field.required ? " *" : ""}`}
+                            className="form-field"
+                            disabled={isSubmitting}
+                            aria-label={field.label}
+                          />
+                        ))}
                     </div>
                   </div>
                 )}
@@ -3803,7 +3847,7 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
               <div className="modal-info-table-wrap">
                 <table className="modal-info-table">
                   <tbody>
-                    {modalInfoRows.map((row) => (
+                    {modalInfoRowsVisible.map((row) => (
                       <tr key={row.label}>
                         <th scope="row">{row.label}</th>
                         <td>{row.value}</td>

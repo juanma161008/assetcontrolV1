@@ -37,14 +37,14 @@ router.post(
 
 router.post(
   "/:id/firmar-interventor",
-  permisosAuth(["FIRMAR_ORDEN_INTERVENTOR"]),
+  permisosAuth(["FIRMAR_ORDEN_INTERVENTOR", "FIRMAR_ORDEN_INTERVENTOR_AIRE"]),
   controller.firmarOrdenInterventor,
   auditLogger("FIRMAR_INTERVENTOR", "ORDEN")
 );
 
 router.post(
   "/:id/rechazar-interventor",
-  permisosAuth(["FIRMAR_ORDEN_INTERVENTOR"]),
+  permisosAuth(["FIRMAR_ORDEN_INTERVENTOR", "FIRMAR_ORDEN_INTERVENTOR_AIRE"]),
   controller.rechazarOrdenInterventor,
   auditLogger("RECHAZAR_INTERVENTOR", "ORDEN")
 );

@@ -183,6 +183,7 @@ export default class MantenimientoPgRepository {
           a.entidad_id AS activo_entidad_id,
           a.nombre AS activo_nombre,
           a.equipo AS activo_equipo,
+          a.categoria_activo AS categoria_activo,
           u.nombre AS tecnico
         FROM mantenimientos m
         LEFT JOIN activos a ON a.id = m.activo_id

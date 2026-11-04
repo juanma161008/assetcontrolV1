@@ -1,243 +1,115 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { getCanvasPoint, getDrawingPoints } from "./firmaDigital.utils";
+import SignaturePad from "signature_pad";
 import "../../styles/firma.css";
-
-const supportsPointerEvents = typeof globalThis.PointerEvent !== "undefined";
 
 export default function FirmaDigital({ value, onChange, disabled, label }) {
   const canvasRef = useRef(null);
-  const drawingRef = useRef(false);
-  const activePointerIdRef = useRef(null);
-  const hasDrawnRef = useRef(Boolean(value));
+  const padRef = useRef(null);
+  const valueRef = useRef(value);
+  const onChangeRef = useRef(onChange);
+  const lastEmittedRef = useRef(value);
   const [hasDrawn, setHasDrawn] = useState(Boolean(value));
 
-  const markHasDrawn = () => {
-    if (!hasDrawnRef.current) {
-      hasDrawnRef.current = true;
-      setHasDrawn(true);
-    }
-  };
+  useEffect(() => {
+    valueRef.current = value;
+    onChangeRef.current = onChange;
+  }, [value, onChange]);
 
-  const releasePointerCapture = useCallback((pointerId) => {
+  useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || pointerId == null || typeof canvas.releasePointerCapture !== "function") {
-      return;
-    }
+    if (!canvas) return undefined;
 
-    try {
-      if (typeof canvas.hasPointerCapture === "function" && !canvas.hasPointerCapture(pointerId)) {
-        return;
+    const pad = new SignaturePad(canvas, {
+      minWidth: 1.35,
+      maxWidth: 4.5,
+      velocityFilterWeight: 0.82,
+      minDistance: 0.5,
+      throttle: 0,
+      dotSize: 2.1,
+      penColor: "#111827",
+      backgroundColor: "rgba(255,255,255,0)"
+    });
+    padRef.current = pad;
+
+    const syncCanvasSize = (preserve = true) => {
+      const rect = canvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+
+      const ratio = Math.max(globalThis.devicePixelRatio || 1, 1);
+      const savedSignature = preserve && !pad.isEmpty()
+        ? pad.toDataURL("image/png")
+        : valueRef.current;
+
+      canvas.width = Math.round(rect.width * ratio);
+      canvas.height = Math.round(rect.height * ratio);
+      const context = canvas.getContext("2d");
+      if (!context) return;
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      pad.clear();
+
+      if (savedSignature) {
+        pad.fromDataURL(savedSignature, { ratio, width: rect.width, height: rect.height })
+          .catch(() => {
+            // Una firma anterior inválida no debe bloquear la captura de una nueva.
+          });
       }
-      canvas.releasePointerCapture(pointerId);
-    } catch {
-      // Some browsers throw if the capture already ended.
-    }
+    };
+
+    const handleEndStroke = () => {
+      if (pad.isEmpty()) return;
+      const signature = pad.toDataURL("image/png");
+      lastEmittedRef.current = signature;
+      setHasDrawn(true);
+      onChangeRef.current(signature);
+    };
+
+    pad.addEventListener("endStroke", handleEndStroke);
+    syncCanvasSize(false);
+
+    const resizeObserver = typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(() => syncCanvasSize())
+      : null;
+    resizeObserver?.observe(canvas);
+    globalThis.addEventListener("resize", syncCanvasSize);
+
+    return () => {
+      resizeObserver?.disconnect();
+      globalThis.removeEventListener("resize", syncCanvasSize);
+      pad.removeEventListener("endStroke", handleEndStroke);
+      pad.off();
+      padRef.current = null;
+    };
   }, []);
 
-  const clearCanvas = useCallback(
-    (emit = true) => {
-      drawingRef.current = false;
-      releasePointerCapture(activePointerIdRef.current);
-      activePointerIdRef.current = null;
+  useEffect(() => {
+    const pad = padRef.current;
+    if (!pad || value === lastEmittedRef.current) return;
 
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      hasDrawnRef.current = false;
-      setHasDrawn(false);
-
-      if (emit) {
-        onChange("");
-      }
-    },
-    [onChange, releasePointerCapture]
-  );
-
-  const setupCanvas = useCallback(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const ratio = globalThis.devicePixelRatio || 1;
-    const width = canvas.offsetWidth;
-    const height = canvas.offsetHeight;
-    if (!width || !height) return;
-
-    canvas.width = Math.floor(width * ratio);
-    canvas.height = Math.floor(height * ratio);
-
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.scale(ratio, ratio);
-    ctx.lineWidth = 2.25;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.strokeStyle = "#111827";
-    ctx.clearRect(0, 0, width, height);
-
+    lastEmittedRef.current = value;
+    pad.clear();
+    const frameId = globalThis.requestAnimationFrame(() => setHasDrawn(Boolean(value)));
     if (value) {
-      const image = new Image();
-      image.onload = () => {
-        ctx.clearRect(0, 0, width, height);
-        ctx.drawImage(image, 0, 0, width, height);
-      };
-      image.src = value;
+      pad.fromDataURL(value).catch(() => {
+        globalThis.requestAnimationFrame(() => setHasDrawn(false));
+      });
     }
+    return () => globalThis.cancelAnimationFrame(frameId);
   }, [value]);
 
   useEffect(() => {
-    setupCanvas();
-    const onResize = () => setupCanvas();
-    globalThis.addEventListener("resize", onResize);
-    return () => globalThis.removeEventListener("resize", onResize);
-  }, [setupCanvas]);
+    const pad = padRef.current;
+    if (!pad) return;
+    if (disabled) pad.off();
+    else pad.on();
+  }, [disabled]);
 
-  useEffect(() => {
-    const hasValue = Boolean(value);
-    hasDrawnRef.current = hasValue;
-    setupCanvas();
-    if (typeof globalThis.requestAnimationFrame === "function") {
-      const frameId = globalThis.requestAnimationFrame(() => setHasDrawn(hasValue));
-      return () => {
-        globalThis.cancelAnimationFrame(frameId);
-      };
-    }
-
-    const timeoutId = globalThis.setTimeout(() => setHasDrawn(hasValue), 0);
-    return () => globalThis.clearTimeout(timeoutId);
-  }, [value, setupCanvas]);
-
-  useEffect(
-    () => () => {
-      drawingRef.current = false;
-      releasePointerCapture(activePointerIdRef.current);
-      activePointerIdRef.current = null;
-    },
-    [releasePointerCapture]
-  );
-
-  const startDrawing = (event) => {
-    if (disabled) return;
-    event.preventDefault();
-
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    if (supportsPointerEvents && typeof event.pointerId === "number") {
-      activePointerIdRef.current = event.pointerId;
-      if (typeof canvas.setPointerCapture === "function") {
-        try {
-          canvas.setPointerCapture(event.pointerId);
-        } catch {
-          // Capture is a best-effort enhancement.
-        }
-      }
-    }
-
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    drawingRef.current = true;
-
-    const pointSource = getDrawingPoints(event)[0] ?? event;
-    const point = getCanvasPoint(pointSource, canvas);
-    ctx.beginPath();
-    ctx.moveTo(point.x, point.y);
-
-    // Ensure a single tap or pen touch leaves a visible trace.
-    ctx.lineTo(point.x + 0.01, point.y + 0.01);
-    ctx.stroke();
-    markHasDrawn();
+  const clearSignature = () => {
+    padRef.current?.clear();
+    lastEmittedRef.current = "";
+    setHasDrawn(false);
+    onChangeRef.current("");
   };
-
-  const draw = (event) => {
-    if (disabled || !drawingRef.current) return;
-
-    if (supportsPointerEvents && typeof event.pointerId === "number") {
-      const activePointerId = activePointerIdRef.current;
-      if (activePointerId !== null && event.pointerId !== activePointerId) {
-        return;
-      }
-    }
-
-    event.preventDefault();
-
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    const points = getDrawingPoints(event);
-    const sourcePoints = points.length > 0 ? points : [event];
-
-    let hasSegment = false;
-    sourcePoints.forEach((pointSource) => {
-      const point = getCanvasPoint(pointSource, canvas);
-      ctx.lineTo(point.x, point.y);
-      hasSegment = true;
-    });
-
-    if (hasSegment) {
-      ctx.stroke();
-    }
-
-    markHasDrawn();
-  };
-
-  const stopDrawing = (event) => {
-    if (disabled || !drawingRef.current) return;
-
-    if (supportsPointerEvents && typeof event?.pointerId === "number") {
-      const activePointerId = activePointerIdRef.current;
-      if (activePointerId !== null && event.pointerId !== activePointerId) {
-        return;
-      }
-    }
-
-    drawingRef.current = false;
-
-    if (typeof activePointerIdRef.current === "number") {
-      releasePointerCapture(activePointerIdRef.current);
-    }
-    activePointerIdRef.current = null;
-
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    ctx.closePath();
-
-    if (hasDrawnRef.current) {
-      onChange(canvas.toDataURL("image/png"));
-    }
-  };
-
-  const canvasProps = supportsPointerEvents
-    ? {
-        onPointerDown: startDrawing,
-        onPointerMove: draw,
-        onPointerUp: stopDrawing,
-        onPointerCancel: stopDrawing
-      }
-    : {
-        onMouseDown: startDrawing,
-        onMouseMove: draw,
-        onMouseUp: stopDrawing,
-        onMouseLeave: stopDrawing,
-        onTouchStart: startDrawing,
-        onTouchMove: draw,
-        onTouchEnd: stopDrawing,
-        onTouchCancel: stopDrawing
-      };
 
   return (
     <div className="firma-container">
@@ -247,7 +119,7 @@ export default function FirmaDigital({ value, onChange, disabled, label }) {
         <canvas
           ref={canvasRef}
           className="firma-canvas"
-          {...canvasProps}
+          aria-label={label || "Campo para firma"}
           aria-disabled={disabled}
         />
 
@@ -255,7 +127,7 @@ export default function FirmaDigital({ value, onChange, disabled, label }) {
           <button
             type="button"
             className="btn-limpiar"
-            onClick={() => clearCanvas(true)}
+            onClick={clearSignature}
             disabled={disabled || (!hasDrawn && !value)}
           >
             LIMPIAR FIRMA

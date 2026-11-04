@@ -22,6 +22,7 @@ export default class CrearOrden {
       estado: data.estado || "Generada",
       creado_por: data.creado_por ?? usuarioId,
       mantenimientos,
+      categoria_activo: data.categoria_activo || null,
       firmante_nombre: data.usuarioNombre || null,
       firmante_area: data.usuarioArea || null,
       firmante_cargo: data.usuarioCargo || null

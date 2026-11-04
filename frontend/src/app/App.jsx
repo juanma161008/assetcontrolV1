@@ -279,7 +279,7 @@ function App() {
   // Chequeo directo (sin el atajo de ADMIN_TOTAL de hasPermission): el interventor
   // trabaja sobre el consolidado de sus entidades asignadas, igual que el admin, en
   // vez de quedar forzado a elegir una sola entidad a la vez.
-  const isInterventor = Array.isArray(user?.permisos) && user.permisos.includes("FIRMAR_ORDEN_INTERVENTOR");
+  const isInterventor = Array.isArray(user?.permisos) && (user.permisos.includes("FIRMAR_ORDEN_INTERVENTOR") || user.permisos.includes("FIRMAR_ORDEN_INTERVENTOR_AIRE"));
   const entidadesAsignadas = useMemo(() => {
     const source = Array.isArray(user?.entidades_asignadas) ? user.entidades_asignadas : [];
     return source

@@ -45,13 +45,22 @@ export default function UsuariosPage() {
   const formatPermisoLabel = (permiso = "") => getPermissionLabel(permiso);
 
   const normalizeRoleName = useCallback((role = {}) => {
+    const rawRoleName = String(role.nombre ?? role.rol_nombre ?? "").trim();
+    const rawRoleNameNormalized = rawRoleName
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+    if (rawRoleNameNormalized === "interventor aires acondicionados") {
+      return "Interventor Aires acondicionados";
+    }
+
     const roleId = Number(role.id ?? role.rol_id ?? 0);
     if (roleId) {
       return getRoleLabel(roleId);
     }
 
     const roleName = toProperCase(
-      String(role.nombre ?? role.rol_nombre ?? "")
+      rawRoleName
         .trim()
         .toLowerCase()
     );
@@ -78,10 +87,26 @@ export default function UsuariosPage() {
       : [
           { id: 1, nombre: getRoleLabel(1) },
           { id: 2, nombre: getRoleLabel(2) },
-          { id: 3, nombre: getRoleLabel(3) }
+          { id: 3, nombre: getRoleLabel(3) },
+          { id: 4, nombre: getRoleLabel(4) },
+          { id: 5, nombre: getRoleLabel(5) }
         ];
 
-    return availableRoles
+    // Algunas bases existentes devuelven solo los roles que tienen usuarios.
+    // Mantener visible el rol HVAC permite seleccionarlo mientras el backend
+    // sincroniza el catálogo persistido.
+    const hasHvacInterventor = availableRoles.some((rol) => {
+      const name = String(rol.nombre ?? rol.rol_nombre ?? "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase();
+      return Number(rol.id ?? rol.rol_id) === 5 || name.includes("interventor aires acondicionados");
+    });
+    const rolesForOptions = hasHvacInterventor
+      ? availableRoles
+      : [...availableRoles, { id: 5, nombre: getRoleLabel(5) }];
+
+    return rolesForOptions
       .map((rol) => ({
         id: Number(rol.id ?? rol.rol_id),
         nombre: normalizeRoleName(rol)
@@ -504,6 +529,7 @@ export default function UsuariosPage() {
                 </option>
               ))}
             </select>
+            <small>Para contratos HVAC, selecciona “Interventor Aires acondicionados” y asígnale la entidad correspondiente.</small>
             <input
               name="password"
               type="text"

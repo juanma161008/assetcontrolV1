@@ -24,6 +24,7 @@ export default class OrdenPgRepository {
         ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS firmante_nombre VARCHAR(150) NULL;
         ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS firmante_area VARCHAR(150) NULL;
         ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS firmante_cargo VARCHAR(150) NULL;
+        ALTER TABLE ordenes ADD COLUMN IF NOT EXISTS categoria_activo TEXT NULL;
         ALTER TABLE firmas_digitales ADD COLUMN IF NOT EXISTS tipo VARCHAR(20) NOT NULL DEFAULT 'USUARIO';
       `);
     } catch {
@@ -89,9 +90,9 @@ export default class OrdenPgRepository {
 
     if (!mantenimientos.length) {
       const res = await pool.query(
-        `INSERT INTO ordenes(numero,fecha,estado,creado_por,firmante_nombre,firmante_area,firmante_cargo)
-         VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-        [data.numero, data.fecha, data.estado, data.creado_por, ...firmanteValues]
+        `INSERT INTO ordenes(numero,fecha,estado,creado_por,firmante_nombre,firmante_area,firmante_cargo,categoria_activo)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+        [data.numero, data.fecha, data.estado, data.creado_por, ...firmanteValues, data.categoria_activo || null]
       );
       return res.rows[0];
     }
@@ -99,9 +100,9 @@ export default class OrdenPgRepository {
     await pool.query("BEGIN");
     try {
       const res = await pool.query(
-        `INSERT INTO ordenes(numero,fecha,estado,creado_por,firmante_nombre,firmante_area,firmante_cargo)
-         VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-        [data.numero, data.fecha, data.estado, data.creado_por, ...firmanteValues]
+        `INSERT INTO ordenes(numero,fecha,estado,creado_por,firmante_nombre,firmante_area,firmante_cargo,categoria_activo)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
+        [data.numero, data.fecha, data.estado, data.creado_por, ...firmanteValues, data.categoria_activo || null]
       );
       const orden = res.rows[0];
 
@@ -202,6 +203,10 @@ export default class OrdenPgRepository {
          u.nombre AS creador_nombre,
          u.email AS creador_email,
          iu.nombre AS interventor_nombre,
+         COALESCE(o.categoria_activo,
+           CASE WHEN COUNT(DISTINCT LOWER(TRIM(a.categoria_activo))) = 1
+             THEN MIN(a.categoria_activo) ELSE NULL END
+         ) AS categoria_activo,
          MAX(ufd.firma_base64) AS usuario_firma,
          COALESCE(
            STRING_AGG(
@@ -224,7 +229,10 @@ export default class OrdenPgRepository {
        LEFT JOIN orden_detalle od ON od.orden_id = o.id
        LEFT JOIN mantenimientos m ON m.id = od.mantenimiento_id
        LEFT JOIN activos a ON a.id = m.activo_id
-       LEFT JOIN entidades e ON e.id = a.entidad_id
+       -- Los puntos de red no tienen activo asociado: en ese caso la entidad
+       -- pertenece directamente al mantenimiento. Esto conserva el mismo
+       -- flujo de interventor y permisos que las demas ordenes.
+       LEFT JOIN entidades e ON e.id = COALESCE(a.entidad_id, m.entidad_id)
        LEFT JOIN firmas_digitales fd ON fd.orden_id = o.id
        LEFT JOIN firmas_digitales ufd ON ufd.orden_id = o.id AND ufd.tipo = 'USUARIO'
        WHERE o.id=$1
@@ -276,10 +284,12 @@ export default class OrdenPgRepository {
          m.fecha AS mantenimiento_fecha,
          tec.nombre AS tecnico_nombre,
          a.id AS activo_id,
-         a.activo,
-         a.nombre AS activo_nombre,
+         COALESCE(NULLIF(a.activo, ''), NULLIF(m.numero_reporte, ''), 'Punto de Red') AS activo,
+         COALESCE(NULLIF(a.nombre, ''), 'Punto de Red') AS activo_nombre,
          a.serial,
-         a.equipo,
+         COALESCE(NULLIF(a.equipo, ''), 'Punto de Red') AS equipo,
+         a.categoria_activo,
+         a.campos_especificos,
          a.marca,
          a.modelo,
          a.procesador,
@@ -288,9 +298,9 @@ export default class OrdenPgRepository {
          a.tipodisco,
          a.hdd,
          a.os,
-         a.areaprincipal,
+         COALESCE(NULLIF(a.areaprincipal, ''), NULLIF(m.area_principal, '')) AS areaprincipal,
          a.areasecundaria,
-         a.sede,
+         COALESCE(NULLIF(a.sede, ''), NULLIF(m.sede, ''), e.nombre) AS sede,
          a.estado AS activo_estado,
          e.nombre AS entidad_nombre
        FROM ordenes o
@@ -306,8 +316,9 @@ export default class OrdenPgRepository {
        GROUP BY
          o.numero, o.fecha, o.estado, o.firmante_nombre, o.firmante_area, o.firmante_cargo,
          iu.nombre, o.comentario_interventor,
-         m.id, m.tipo, m.descripcion, m.cambio_partes, m.fecha,
-         tec.nombre, a.id, a.activo, a.nombre, a.serial, a.equipo, a.marca, a.modelo,
+         m.id, m.tipo, m.descripcion, m.cambio_partes, m.fecha, m.numero_reporte, m.area_principal, m.sede,
+         tec.nombre, a.id, a.activo, a.nombre, a.serial, a.equipo, a.categoria_activo,
+         a.campos_especificos, a.marca, a.modelo,
          a.procesador, a.ram, a.tiporam, a.tipodisco, a.hdd, a.os, a.areaprincipal,
          a.areasecundaria, a.sede, a.estado, e.nombre
        LIMIT 1`,
@@ -315,6 +326,90 @@ export default class OrdenPgRepository {
     );
 
     return res.rows[0] || null;
+  }
+
+  // Para el informe tecnico gerencial: cuentan TODOS los mantenimientos (de
+  // cualquier tipo: Preventivo, Correctivo, Preventivo Punto De Red, etc.) de
+  // las entidades y el periodo dados que ya tienen una orden Aprobada (firmada
+  // por tecnico e interventor), agrupables luego por entidad y tipo de equipo.
+  // Acepta varias entidades a la vez para poder armar un solo informe consolidado.
+  async findMantenimientosAprobadosPorPeriodo({ entidadIds, desde, hasta, categoriaActivo = null }) {
+    await this.ensureInterventorColumns();
+    const ids = Array.isArray(entidadIds) ? entidadIds : [entidadIds];
+    const res = await pool.query(
+      `SELECT
+         o.id AS orden_id,
+         o.numero AS orden_numero,
+         o.estado AS orden_estado,
+         m.id AS mantenimiento_id,
+         m.tipo,
+         m.descripcion,
+         m.fecha,
+         COALESCE(NULLIF(m.area_principal, ''), NULLIF(a.areaprincipal, '')) AS area_principal,
+         e.id AS entidad_id,
+         e.nombre AS entidad_nombre,
+         a.id AS activo_id,
+         COALESCE(NULLIF(a.activo, ''), NULLIF(m.numero_reporte, '')) AS activo_codigo,
+         COALESCE(NULLIF(a.equipo, ''), 'Punto de Red') AS equipo
+       FROM mantenimientos m
+       JOIN orden_detalle od ON od.mantenimiento_id = m.id
+       JOIN ordenes o ON o.id = od.orden_id
+       -- Los puntos de red se registran sin activo asociado. Deben permanecer
+       -- en el informe y usar su numero de reporte como referencia.
+       LEFT JOIN activos a ON a.id = m.activo_id
+       -- Los puntos de red antiguos pueden no tener entidad_id, pero conservan
+       -- la sede como texto. En ese caso se vinculan con la entidad por nombre.
+       LEFT JOIN entidades e ON e.id = COALESCE(m.entidad_id, a.entidad_id)
+         OR (
+           m.entidad_id IS NULL
+           AND a.entidad_id IS NULL
+           AND NULLIF(TRIM(m.sede), '') IS NOT NULL
+           AND LOWER(TRIM(e.nombre)) = LOWER(TRIM(m.sede))
+         )
+       WHERE e.id = ANY($1::int[])
+         AND o.estado = 'Aprobada'
+         AND m.fecha >= $2 AND m.fecha < $3
+         AND (
+           CASE
+             WHEN $4::text IS NULL THEN NOT (
+               LOWER(TRIM(COALESCE(o.categoria_activo, ''))) IN (
+                 'aires acondicionados', 'aire acondicionado', 'hvac', 'climatizacion', 'climatización'
+               )
+               OR LOWER(TRIM(COALESCE(a.categoria_activo, ''))) IN (
+                 'aires acondicionados', 'aire acondicionado', 'hvac', 'climatizacion', 'climatización'
+               )
+               OR CONCAT_WS(' ', a.equipo, a.nombre, a.activo) ILIKE ANY(
+                 ARRAY['%aire acond%', '%aires acond%', '%minisplit%', '%mini split%', '%hvac%', '%cassette%', '%climatizador%', '%climatizacion%', '%climatización%', '%piso techo%', '%fancoil%', '%fan coil%']
+               )
+               OR CONCAT_WS(' ', a.equipo, a.nombre, a.activo) ~* '(^|[^[:alnum:]])split([^[:alnum:]]|$)'
+               OR COALESCE(a.campos_especificos, '{}'::jsonb) ?| ARRAY[
+                 'capacidad_btu', 'btu', 'refrigerante', 'tipo_refrigerante',
+                 'tipo_aire', 'sede_archivo'
+               ]
+             )
+             WHEN $4::text = 'Aires acondicionados' THEN (
+               LOWER(TRIM(COALESCE(o.categoria_activo, ''))) IN (
+                 'aires acondicionados', 'aire acondicionado', 'hvac', 'climatizacion', 'climatización'
+               )
+               OR LOWER(TRIM(COALESCE(a.categoria_activo, ''))) IN (
+                 'aires acondicionados', 'aire acondicionado', 'hvac', 'climatizacion', 'climatización'
+               )
+               OR CONCAT_WS(' ', a.equipo, a.nombre, a.activo) ILIKE ANY(
+                 ARRAY['%aire acond%', '%aires acond%', '%minisplit%', '%mini split%', '%hvac%', '%cassette%', '%climatizador%', '%climatizacion%', '%climatización%', '%piso techo%', '%fancoil%', '%fan coil%']
+               )
+               OR CONCAT_WS(' ', a.equipo, a.nombre, a.activo) ~* '(^|[^[:alnum:]])split([^[:alnum:]]|$)'
+               OR COALESCE(a.campos_especificos, '{}'::jsonb) ?| ARRAY[
+                 'capacidad_btu', 'btu', 'refrigerante', 'tipo_refrigerante',
+                 'tipo_aire', 'sede_archivo'
+               ]
+             )
+             ELSE FALSE
+           END
+         )
+       ORDER BY e.nombre, a.equipo, m.fecha, o.numero`,
+      [ids, desde, hasta, categoriaActivo || null]
+    );
+    return res.rows;
   }
 
   async findAll() {
@@ -326,6 +421,10 @@ export default class OrdenPgRepository {
          u.nombre AS creador_nombre,
          u.email AS creador_email,
          iu.nombre AS interventor_nombre,
+         COALESCE(o.categoria_activo,
+           CASE WHEN COUNT(DISTINCT LOWER(TRIM(a.categoria_activo))) = 1
+             THEN MIN(a.categoria_activo) ELSE NULL END
+         ) AS categoria_activo,
          COALESCE(
            STRING_AGG(
              DISTINCT ${activoLabelExpression},
@@ -347,7 +446,8 @@ export default class OrdenPgRepository {
        LEFT JOIN orden_detalle od ON od.orden_id = o.id
        LEFT JOIN mantenimientos m ON m.id = od.mantenimiento_id
        LEFT JOIN activos a ON a.id = m.activo_id
-       LEFT JOIN entidades e ON e.id = a.entidad_id
+       -- Ver findById: usar la entidad del mantenimiento para ordenes sin activo.
+       LEFT JOIN entidades e ON e.id = COALESCE(a.entidad_id, m.entidad_id)
        LEFT JOIN firmas_digitales fd ON fd.orden_id = o.id
        GROUP BY o.id, u.nombre, u.email, iu.nombre
        ORDER BY o.fecha DESC, o.id DESC`

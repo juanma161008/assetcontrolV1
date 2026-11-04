@@ -19,5 +19,11 @@ router.get(
   controller.obtenerReporteKpi
 );
 
+router.get(
+  "/tecnico-preventivos",
+  permisosAuth(["GENERAR_REPORTE_TECNICO"]),
+  controller.generarReporteTecnicoPreventivos
+);
+
 export default router;
 

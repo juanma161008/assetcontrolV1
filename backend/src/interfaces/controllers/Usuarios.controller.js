@@ -61,7 +61,7 @@ export async function crearUsuario(req, res) {
     const data = req.body || {};
     const nombre = String(data.nombre || "").trim().toUpperCase();
     const email = String(data.email || "").trim().toLowerCase();
-    const rolId = Number(data.rol_id) || 3;
+    let rolId = Number(data.rol_id) || 3;
     const temporal = data.temporal !== false;
 
     let passwordPlano = String(data.password || "").trim();
@@ -82,6 +82,14 @@ export async function crearUsuario(req, res) {
     const entidadesAsignadas = Array.isArray(data.entidades_asignadas)
       ? data.entidades_asignadas
       : [];
+
+    // El selector puede usar el ID legado 5 cuando el catálogo no pudo cargar.
+    // Resolver el ID real por nombre evita que el alta dependa del orden de los
+    // registros de roles en cada base de datos.
+    if (rolId === 5 && typeof repo.getInterventorRoleId === "function") {
+      const hvacRoleId = await repo.getInterventorRoleId("Aires acondicionados");
+      if (hvacRoleId) rolId = Number(hvacRoleId);
+    }
 
     const user = await repo.create({
       nombre,

@@ -100,6 +100,9 @@ const inferCategoriaActivo = (payload = {}) => {
     if (["telefono", "telefonia", "telefonía", "celular"].includes(categoriaRaw)) {
       return "Telefono";
     }
+    if (["aires acondicionados", "aire acondicionado", "hvac", "climatizacion", "climatización"].includes(categoriaRaw)) {
+      return "Aires acondicionados";
+    }
   }
 
   const equipo = normalizeCategoryValue(payload?.equipo);
@@ -113,6 +116,13 @@ const inferCategoriaActivo = (payload = {}) => {
   }
   if (/(telefono|celular|movil|voip|diadema)/.test(source)) {
     return "Telefono";
+  }
+  const campos = payload?.campos_especificos && typeof payload.campos_especificos === "object"
+    ? payload.campos_especificos
+    : {};
+  if (/(aires? acondicionado|hvac|minisplit|split|cassette|climatizador)/.test(source) ||
+    campos.capacidad_btu || campos.btu || campos.refrigerante || campos.tipo_refrigerante || campos.voltaje || campos.tipo_aire) {
+    return "Aires acondicionados";
   }
 
   return "Equipo de trabajo";
@@ -137,8 +147,11 @@ const normalizeImportPayload = (raw = {}, fallbackEntidadId = null) => {
     parsePositiveInteger(raw?.entidadId) ??
     parsePositiveInteger(fallbackEntidadId);
 
+  const categoriaActivo = inferCategoriaActivo(raw);
+  const esAire = categoriaActivo === "Aires acondicionados";
   const activo = normalizeText(raw?.activo || raw?.numeroReporte || "");
-  const nombre = normalizeText(raw?.nombre || raw?.activo || "");
+  const equipo = normalizeText(raw?.equipo || (esAire ? raw?.nombre || "Aire acondicionado" : ""));
+  const nombre = normalizeText(raw?.nombre || raw?.activo || (esAire ? raw?.modelo || raw?.serial || equipo : ""));
   // El sistema mantiene numeroreporte por compatibilidad, pero la unicidad real es por numero de activo.
   const numeroReporte = normalizeNullableText(raw?.numeroReporte ?? raw?.activo ?? "");
   const vidaUtil =
@@ -150,13 +163,13 @@ const normalizeImportPayload = (raw = {}, fallbackEntidadId = null) => {
     entidad_id: entidadId,
     sede: normalizeText(raw?.sede),
     numeroReporte,
-    categoria_activo: inferCategoriaActivo(raw),
+    categoria_activo: categoriaActivo,
     activo,
     nombre,
     serial: normalizeText(raw?.serial),
     areaPrincipal: normalizeText(raw?.areaPrincipal),
     areaSecundaria: normalizeText(raw?.areaSecundaria),
-    equipo: normalizeText(raw?.equipo),
+    equipo,
     marca: normalizeText(raw?.marca),
     modelo: normalizeText(raw?.modelo),
     procesador: normalizeText(raw?.procesador),
@@ -168,7 +181,10 @@ const normalizeImportPayload = (raw = {}, fallbackEntidadId = null) => {
     estado: normalizeText(raw?.estado) || "Disponible",
     ciclo_vida_etapa: normalizeText(raw?.ciclo_vida_etapa),
     fecha_adquisicion: normalizeText(raw?.fecha_adquisicion) || null,
-    vida_util_anios: Number.isFinite(vidaUtil) ? vidaUtil : null
+    vida_util_anios: Number.isFinite(vidaUtil) ? vidaUtil : null,
+    campos_especificos: raw?.campos_especificos && typeof raw.campos_especificos === "object"
+      ? raw.campos_especificos
+      : {}
   };
 };
 

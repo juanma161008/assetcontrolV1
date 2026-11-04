@@ -66,6 +66,31 @@ const hasOrderAccess = (order, allowedEntityIds, userId = null) => {
   return entityIds.some((id) => allowedEntityIds.includes(id));
 };
 
+const isHvacOrder = (order = {}) =>
+  String(order.categoria_activo || "").trim().toLowerCase() === "aires acondicionados";
+
+const resolveMaintenanceCategory = (maintenance = {}) => {
+  const explicit = String(maintenance.categoria_activo || "").trim();
+  const equipment = String(maintenance.activo_equipo || maintenance.equipo || "").trim().toLowerCase();
+  const name = String(maintenance.activo_nombre || maintenance.nombre || "").trim().toLowerCase();
+  if (
+    explicit.toLowerCase() === "aires acondicionados" ||
+    /(aire acondicionado|hvac|minisplit|climatizador|cassette)/.test(`${equipment} ${name}`)
+  ) return "Aires acondicionados";
+  if (explicit) return explicit;
+  if (/punto de red/.test(String(maintenance.tipo || "").toLowerCase())) return "Infraestructura";
+  return "Equipo de trabajo";
+};
+
+const authorizeInterventorForOrder = async (orden, req) => {
+  if (typeof userRepo.findInterventoresByEntidades !== "function") return !isHvacOrder(orden);
+  const interventores = await userRepo.findInterventoresByEntidades(
+    Array.isArray(orden.entidades_ids) ? orden.entidades_ids : [],
+    isHvacOrder(orden) ? "Aires acondicionados" : ""
+  );
+  return interventores.some((item) => Number(item.id) === Number(req?.user?.id));
+};
+
 const notificarAdminsYAutor = async (req, payload = {}) => {
   if (!req?.user?.id || typeof userRepo.findAll !== "function") {
     return;
@@ -116,12 +141,28 @@ const notificarCreadorYAdmins = async (orden, payload = {}) => {
 
 export async function crearOrden(req, res) {
   try {
+    const requestedMantenimientos = Array.isArray(req.body?.mantenimientos)
+      ? Array.from(new Set(req.body.mantenimientos.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)))
+      : [];
+    let categoriaOrden = "";
+    if (requestedMantenimientos.length && typeof mantenimientoRepo.findAll === "function") {
+      const allMantenimientos = await mantenimientoRepo.findAll();
+      if (Array.isArray(allMantenimientos)) {
+        const byId = new Map(allMantenimientos.map((item) => [Number(item.id), item]));
+        const seleccionados = requestedMantenimientos.map((id) => byId.get(id));
+        if (seleccionados.some((item) => !item)) {
+          return error(res, "Uno o más mantenimientos seleccionados ya no están disponibles", 400);
+        }
+        const categorias = new Set(seleccionados.map(resolveMaintenanceCategory));
+        if (categorias.size !== 1) {
+          return error(res, "Una orden no puede mezclar activos de contratos/categorías diferentes", 400);
+        }
+        categoriaOrden = categorias.values().next().value;
+      }
+    }
+
     const allowedEntityIds = await getAllowedEntityIds(req);
     if (allowedEntityIds !== null && typeof mantenimientoRepo.findAll === "function") {
-      const requestedMantenimientos = Array.isArray(req.body?.mantenimientos)
-        ? req.body.mantenimientos.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)
-        : [];
-
       if (requestedMantenimientos.length > 0) {
         const allMantenimientos = await mantenimientoRepo.findAll();
         const byId = (Array.isArray(allMantenimientos) ? allMantenimientos : []).reduce((acc, item) => {
@@ -140,7 +181,10 @@ export async function crearOrden(req, res) {
     }
 
     const usecase = new CrearOrden(repo, logUseCase);
-    const orden = await usecase.execute(req.body, req.user.id);
+    const payloadOrden = categoriaOrden
+      ? { ...req.body, categoria_activo: categoriaOrden }
+      : req.body;
+    const orden = await usecase.execute(payloadOrden, req.user.id);
     try {
       const numeroOrden = orden?.numero || orden?.id;
       await notificarAdminsYAutor(req, {
@@ -189,7 +233,7 @@ export async function enviarOrdenInterventor(req, res) {
     }
 
     const entidadesIds = Array.isArray(ordenActual.entidades_ids) ? ordenActual.entidades_ids : [];
-    const interventores = await userRepo.findInterventoresByEntidades(entidadesIds);
+    const interventores = await userRepo.findInterventoresByEntidades(entidadesIds, ordenActual.categoria_activo || "");
     if (!interventores.length) {
       return error(res, "No hay un interventor asignado a esta entidad. Asignalo desde Usuarios.", 400);
     }
@@ -230,6 +274,9 @@ export async function firmarOrdenInterventor(req, res) {
     if (allowedEntityIds !== null && !hasOrderAccess(ordenActual, allowedEntityIds, req?.user?.id)) {
       return error(res, "No tienes acceso a esa orden", 403);
     }
+    if (!(await authorizeInterventorForOrder(ordenActual, req))) {
+      return error(res, "Esta orden solo puede ser firmada por el interventor asignado a su contrato", 403);
+    }
 
     const usecase = new FirmarOrdenInterventor(repo, logUseCase);
     await usecase.execute(req.params.id, req.body.firmaBase64, req.user.id);
@@ -261,6 +308,9 @@ export async function rechazarOrdenInterventor(req, res) {
     const allowedEntityIds = await getAllowedEntityIds(req);
     if (allowedEntityIds !== null && !hasOrderAccess(ordenActual, allowedEntityIds, req?.user?.id)) {
       return error(res, "No tienes acceso a esa orden", 403);
+    }
+    if (!(await authorizeInterventorForOrder(ordenActual, req))) {
+      return error(res, "Esta orden solo puede ser gestionada por el interventor asignado a su contrato", 403);
     }
 
     const usecase = new RechazarOrdenInterventor(repo, logUseCase);
@@ -315,13 +365,22 @@ export async function listar(req, res) {
     const usecase = new ListarOrden(repo);
     const ordenes = await usecase.execute();
     const allowedEntityIds = await getAllowedEntityIds(req);
+    const permisos = Array.isArray(req?.user?.permisos) ? req.user.permisos : [];
+    const isHvacInterventor = permisos.includes("FIRMAR_ORDEN_INTERVENTOR_AIRE");
+    const isGeneralInterventor = permisos.includes("FIRMAR_ORDEN_INTERVENTOR");
+    let ordenesPorContrato = Array.isArray(ordenes) ? ordenes : [];
+    if (isHvacInterventor && !isGeneralInterventor) {
+      ordenesPorContrato = ordenesPorContrato.filter(isHvacOrder);
+    } else if (isGeneralInterventor && !isHvacInterventor) {
+      ordenesPorContrato = ordenesPorContrato.filter((item) => !isHvacOrder(item));
+    }
     if (allowedEntityIds !== null) {
-      const filtradas = (Array.isArray(ordenes) ? ordenes : []).filter((item) =>
+      const filtradas = ordenesPorContrato.filter((item) =>
         hasOrderAccess(item, allowedEntityIds, req?.user?.id)
       );
       return success(res, filtradas);
     }
-    return success(res, ordenes);
+    return success(res, ordenesPorContrato);
   } catch (e) {
     return error(res, e.message);
   }
@@ -393,6 +452,8 @@ export async function obtenerDocumentoOrden(req, res) {
         nombre: datos.activo_nombre,
         serial: datos.serial,
         equipo: datos.equipo,
+        categoria_activo: datos.categoria_activo,
+        campos_especificos: datos.campos_especificos || {},
         marca: datos.marca,
         modelo: datos.modelo,
         procesador: datos.procesador,

@@ -170,6 +170,20 @@ export default function FacturaMantenimiento({
   const [tempSignature, setTempSignature] = useState("");
   const [logoDataUrl, setLogoDataUrl] = useState(logo);
   const inputsDisabled = bloqueada || isProcessing;
+  let camposEspecificos = activo?.campos_especificos ?? activo?.camposEspecificos ?? {};
+  if (typeof camposEspecificos === "string") {
+    try {
+      camposEspecificos = JSON.parse(camposEspecificos);
+    } catch {
+      camposEspecificos = {};
+    }
+  }
+  const esAireAcondicionado =
+    String(activo?.categoria_activo || "").trim().toLowerCase() === "aires acondicionados" ||
+    /(aire acondicionado|hvac|minisplit|cassette|climatizador)/i.test(`${activo?.equipo || ""} ${activo?.nombre || ""}`) ||
+    Boolean(camposEspecificos?.capacidad_btu || camposEspecificos?.refrigerante || camposEspecificos?.conector);
+  const capacidadBtuAire = camposEspecificos?.capacidad_btu ||
+    String(activo?.nombre || "").match(/[\d.,]+\s*BTU/i)?.[0] || "-";
 
   // Convierte el logo a data URI: el documento impreso se abre en ventanas/PDF
   // que no siempre resuelven la ruta del asset del propio origen de la app.
@@ -635,11 +649,22 @@ export default function FacturaMantenimiento({
                 <div class="item"><b>Serial:</b> ${escapeHtml(activo.serial || "-")}</div>
                 <div class="item"><b>Equipo:</b> ${escapeHtml(activo.equipo || "-")}</div>
                 <div class="item"><b>Marca / Modelo:</b> ${escapeHtml(activo.marca || "-")} / ${escapeHtml(activo.modelo || "-")}</div>
-                <div class="item"><b>Procesador:</b> ${escapeHtml(activo.procesador || "-")}</div>
-                <div class="item"><b>Ram / Disco:</b> ${escapeHtml([activo.tipoRam || activo.tiporam, activo.ram].filter(Boolean).join(" ") || "-")} / ${escapeHtml(activo.tipoDisco || activo.tipodisco || "-")} ${escapeHtml(activo.hdd || "")}</div>
-                <div class="item"><b>Sistema:</b> ${escapeHtml(activo.os || "-")}</div>
-                <div class="item"><b>Sede/Entidad:</b> ${escapeHtml(activo.sede || "-")}</div>
-                <div class="item"><b>ÁREA:</b> ${escapeHtml(activo.areaPrincipal || activo.areaprincipal || "-")} ${escapeHtml((activo.areaSecundaria || activo.areasecundaria) ? `- ${activo.areaSecundaria || activo.areasecundaria}` : "")}</div>
+                ${esAireAcondicionado ? `
+                  <div class="item"><b>Capacidad:</b> ${escapeHtml(capacidadBtuAire)}</div>
+                  <div class="item"><b>Tipo de refrigerante:</b> ${escapeHtml(camposEspecificos?.refrigerante || "-")}</div>
+                  <div class="item"><b>Voltaje:</b> ${escapeHtml(camposEspecificos?.voltaje || "-")}</div>
+                  <div class="item"><b>Sistema / tecnología:</b> ${escapeHtml(camposEspecificos?.tipo_aire || "-")}</div>
+                  <div class="item"><b>Ubicación:</b> ${escapeHtml(camposEspecificos?.ubicacion || activo.areaPrincipal || activo.areaprincipal || "-")}</div>
+                  <div class="item"><b>Conector / potencia:</b> ${escapeHtml(camposEspecificos?.conector || "-")}</div>
+                  <div class="item"><b>Sede/Entidad:</b> ${escapeHtml(activo.sede || "-")}</div>
+                  <div class="item" style="grid-column: span 2"><b>Observaciones del equipo:</b> ${escapeHtml(camposEspecificos?.observaciones || "-")}</div>
+                ` : `
+                  <div class="item"><b>Procesador:</b> ${escapeHtml(activo.procesador || "-")}</div>
+                  <div class="item"><b>Ram / Disco:</b> ${escapeHtml([activo.tipoRam || activo.tiporam, activo.ram].filter(Boolean).join(" ") || "-")} / ${escapeHtml(activo.tipoDisco || activo.tipodisco || "-")} ${escapeHtml(activo.hdd || "")}</div>
+                  <div class="item"><b>Sistema:</b> ${escapeHtml(activo.os || "-")}</div>
+                  <div class="item"><b>Sede/Entidad:</b> ${escapeHtml(activo.sede || "-")}</div>
+                  <div class="item"><b>ÁREA:</b> ${escapeHtml(activo.areaPrincipal || activo.areaprincipal || "-")} ${escapeHtml((activo.areaSecundaria || activo.areasecundaria) ? `- ${activo.areaSecundaria || activo.areasecundaria}` : "")}</div>
+                `}
                 <div class="item"><b>Estado:</b> ${escapeHtml(activo.estado || "-")}</div>
               </div>
             </section>
@@ -812,13 +837,28 @@ export default function FacturaMantenimiento({
           <p><strong>Equipo:</strong> {activo.equipo || "-"}</p>
           <p><strong>Marca:</strong> {activo.marca || "-"}</p>
           <p><strong>Modelo:</strong> {activo.modelo || "-"}</p>
-          <p><strong>Procesador:</strong> {activo.procesador || "-"}</p>
-          <p><strong>RAM:</strong> {[activo.tipoRam || activo.tiporam, activo.ram].filter(Boolean).join(" ") || "-"}</p>
-          <p><strong>Disco:</strong> {activo.tipoDisco || activo.tipodisco || "-"}</p>
-          <p><strong>Capacidad:</strong> {activo.hdd || "-"}</p>
-          <p><strong>Sistema:</strong> {activo.os || "-"}</p>
-          <p><strong>Sede/Entidad:</strong> {activo.sede || "-"}</p>
-          <p><strong>Área:</strong> {activo.areaPrincipal || activo.areaprincipal || "-"} {activo.areaSecundaria || activo.areasecundaria ? `- ${activo.areaSecundaria || activo.areasecundaria}` : ""}</p>
+          {esAireAcondicionado ? (
+            <>
+              <p><strong>Capacidad:</strong> {capacidadBtuAire}</p>
+              <p><strong>Tipo de refrigerante:</strong> {camposEspecificos?.refrigerante || "-"}</p>
+              <p><strong>Voltaje:</strong> {camposEspecificos?.voltaje || "-"}</p>
+              <p><strong>Sistema / tecnología:</strong> {camposEspecificos?.tipo_aire || "-"}</p>
+              <p><strong>Ubicación:</strong> {camposEspecificos?.ubicacion || activo.areaPrincipal || activo.areaprincipal || "-"}</p>
+              <p><strong>Conector / potencia:</strong> {camposEspecificos?.conector || "-"}</p>
+              <p><strong>Sede/Entidad:</strong> {activo.sede || "-"}</p>
+              <p><strong>Observaciones del equipo:</strong> {camposEspecificos?.observaciones || "-"}</p>
+            </>
+          ) : (
+            <>
+              <p><strong>Procesador:</strong> {activo.procesador || "-"}</p>
+              <p><strong>RAM:</strong> {[activo.tipoRam || activo.tiporam, activo.ram].filter(Boolean).join(" ") || "-"}</p>
+              <p><strong>Disco:</strong> {activo.tipoDisco || activo.tipodisco || "-"}</p>
+              <p><strong>Capacidad:</strong> {activo.hdd || "-"}</p>
+              <p><strong>Sistema:</strong> {activo.os || "-"}</p>
+              <p><strong>Sede/Entidad:</strong> {activo.sede || "-"}</p>
+              <p><strong>Área:</strong> {activo.areaPrincipal || activo.areaprincipal || "-"} {activo.areaSecundaria || activo.areasecundaria ? `- ${activo.areaSecundaria || activo.areasecundaria}` : ""}</p>
+            </>
+          )}
           <p><strong>Estado:</strong> {activo.estado || "-"}</p>
         </div>
       </div>

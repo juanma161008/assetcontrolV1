@@ -34,6 +34,7 @@ describe("permissions utils", () => {
     expect(getRoleLabel(1)).toBe("Administrador");
     expect(getRoleLabel(2)).toBe("Técnico");
     expect(getRoleLabel(3)).toBe("Usuario");
+    expect(getRoleLabel(5)).toBe("Interventor Aires acondicionados");
     expect(getRoleLabel(99)).toBe("99");
     expect(getRoleLabel(null)).toBe("Sin rol");
   });

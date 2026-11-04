@@ -133,6 +133,30 @@ export function buildMaintenanceOrderHtml({
   const usuarioArea = String(factura.usuarioArea || "-").trim() || "-";
   const usuarioCargo = String(factura.usuarioCargo || "-").trim() || "-";
   const cambioPartes = String(mantenimiento.cambio_partes || mantenimiento.cambioPartes || "-").trim() || "-";
+  let camposEspecificos = activo.campos_especificos && typeof activo.campos_especificos === "object"
+    ? activo.campos_especificos
+    : {};
+  if (typeof activo.campos_especificos === "string") {
+    try {
+      camposEspecificos = JSON.parse(activo.campos_especificos);
+    } catch {
+      camposEspecificos = {};
+    }
+  }
+  const esAireAcondicionado =
+    String(activo.categoria_activo || "").trim().toLowerCase() === "aires acondicionados" ||
+    /(aire acondicionado|hvac|minisplit|cassette|climatizador)/i.test(`${activo.equipo || ""} ${activo.nombre || ""}`) ||
+    Boolean(camposEspecificos.capacidad_btu || camposEspecificos.refrigerante || camposEspecificos.conector);
+  const capacidadBtu = camposEspecificos.capacidad_btu || String(activo.nombre || "").match(/[\d.,]+\s*BTU/i)?.[0] || "-";
+  const renderDatosAire = () => `
+    <div class="row"><b>Capacidad:</b> ${escapeHtml(capacidadBtu)}</div>
+    <div class="row"><b>Tipo de refrigerante:</b> ${escapeHtml(camposEspecificos.refrigerante || "-")}</div>
+    <div class="row"><b>Voltaje:</b> ${escapeHtml(camposEspecificos.voltaje || "-")}</div>
+    <div class="row"><b>Sistema / tecnología:</b> ${escapeHtml(camposEspecificos.tipo_aire || "-")}</div>
+    <div class="row"><b>Ubicación:</b> ${escapeHtml(camposEspecificos.ubicacion || activo.areaprincipal || "-")}</div>
+    <div class="row"><b>Conector / potencia:</b> ${escapeHtml(camposEspecificos.conector || "-")}</div>
+    <div class="row wide"><b>Observaciones:</b> ${escapeHtml(camposEspecificos.observaciones || "-")}</div>
+  `;
 
   const idMantenimientoDocumento =
     Number(mantenimientoConsecutivo) > 0
@@ -201,6 +225,7 @@ export function buildMaintenanceOrderHtml({
       .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 10px; }
       .row { font-size: 13px; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px; background: #f8fbff; overflow-wrap: anywhere; }
       .row b { color: #021F59; }
+      .row.wide { grid-column: 1 / -1; }
       .firmas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 10px; }
       .firma-card { border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px; background: #f8fbff; font-size: 13px; overflow-wrap: anywhere; }
       @media print {
@@ -234,10 +259,14 @@ export function buildMaintenanceOrderHtml({
           <div class="row"><b>Serial:</b> ${escapeHtml(activo.serial || "-")}</div>
           <div class="row"><b>Equipo:</b> ${escapeHtml(activo.equipo || "-")}</div>
           <div class="row"><b>Marca / modelo:</b> ${escapeHtml(activo.marca || "-")} / ${escapeHtml(activo.modelo || "-")}</div>
-          <div class="row"><b>Procesador:</b> ${escapeHtml(activo.procesador || "-")}</div>
-          <div class="row"><b>RAM / disco:</b> ${escapeHtml([activo.tipoRam || activo.tiporam, activo.ram].filter(Boolean).join(" ") || "-")} / ${escapeHtml(activo.tipoDisco || activo.tipodisco || "-")} ${escapeHtml(activo.hdd || "")}</div>
-          <div class="row"><b>Sistema operativo:</b> ${escapeHtml(activo.os || "-")}</div>
-          <div class="row"><b>Área / entidad:</b> ${escapeHtml(activo.areaPrincipal || activo.areaprincipal || "-")} / ${escapeHtml(activo.sede || "-")}</div>
+          ${esAireAcondicionado
+            ? renderDatosAire()
+            : `
+              <div class="row"><b>Procesador:</b> ${escapeHtml(activo.procesador || "-")}</div>
+              <div class="row"><b>RAM / disco:</b> ${escapeHtml([activo.tipoRam || activo.tiporam, activo.ram].filter(Boolean).join(" ") || "-")} / ${escapeHtml(activo.tipoDisco || activo.tipodisco || "-")} ${escapeHtml(activo.hdd || "")}</div>
+              <div class="row"><b>Sistema operativo:</b> ${escapeHtml(activo.os || "-")}</div>
+              <div class="row"><b>Área / entidad:</b> ${escapeHtml(activo.areaPrincipal || activo.areaprincipal || "-")} / ${escapeHtml(activo.sede || "-")}</div>
+            `}
         </div>
       </section>
 

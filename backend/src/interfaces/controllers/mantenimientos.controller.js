@@ -130,6 +130,41 @@ const notificarAdminsYAutor = async (req, payload = {}, overrides = {}) => {
   await Promise.all(tasks);
 };
 
+const notificarInterventoresPuntoRed = async (mantenimiento = {}) => {
+  if (!isPuntoRedTipo(mantenimiento?.tipo) || typeof userRepo.findInterventoresByEntidades !== "function") {
+    return;
+  }
+
+  const entidadId = Number(mantenimiento?.entidad_id ?? mantenimiento?.activo_entidad_id);
+  if (!Number.isInteger(entidadId) || entidadId <= 0) {
+    return;
+  }
+
+  const interventores = await userRepo.findInterventoresByEntidades([entidadId]);
+  if (!Array.isArray(interventores) || interventores.length === 0) {
+    return;
+  }
+
+  const referencia = String(mantenimiento?.numero_reporte ?? mantenimiento?.numeroReporte ?? "").trim();
+  const ubicacion = [
+    String(mantenimiento?.sede || "").trim(),
+    String(mantenimiento?.area_principal ?? mantenimiento?.areaPrincipal ?? "").trim()
+  ].filter(Boolean).join(" / ");
+  const detalle = [referencia, ubicacion].filter(Boolean).join(" - ") || "Punto de Red";
+
+  await Promise.all(
+    interventores.map((interventor) =>
+      crearNotificacionUseCase.execute({
+        usuario_id: interventor.id,
+        titulo: "Nuevo mantenimiento de Punto de Red",
+        mensaje: `${detalle} requiere seguimiento`,
+        tipo: "MANTENIMIENTO",
+        url: `/mantenimientos?openId=${mantenimiento.id}`
+      })
+    )
+  );
+};
+
 const getMantenimientoById = async (id) => {
   if (typeof repo.findAll !== "function") {
     return null;
@@ -139,6 +174,10 @@ const getMantenimientoById = async (id) => {
 };
 
 export async function listarMantenimientos(req, res) {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+  res.setHeader("Pragma", "no-cache");
+  res.setHeader("Expires", "0");
+
   if (process.env.NODE_ENV === "test") {
     const store = getTestStore();
     return success(res, store.mantenimientos);
@@ -255,7 +294,8 @@ export async function crearMantenimiento(req, res) {
 
     const usecase = new CrearMantenimiento(repo, activoRepo, logUseCase);
     const mant = await usecase.execute(payload, req.user.id);
-    try {
+    void (async () => {
+      try {
       const activoId = mant?.activo_id;
       const esPuntoRed = isPuntoRedTipo(mant?.tipo);
       let activoNombre = null;
@@ -286,9 +326,11 @@ export async function crearMantenimiento(req, res) {
         payloadActor: { ...basePayload, mensaje: `${mant?.tipo || "Mantenimiento"} - ${labelActor}` },
         payloadAdmin: { ...basePayload, mensaje: `${mant?.tipo || "Mantenimiento"} - ${labelAdmin}` }
       });
-    } catch {
-      // Evitar bloquear la respuesta si falla la notificacion.
-    }
+      await notificarInterventoresPuntoRed(mant);
+      } catch (notificationError) {
+        console.error("No se pudieron enviar las notificaciones del mantenimiento:", notificationError?.message);
+      }
+    })();
     return success(res, mant, "Mantenimiento creado", 201);
   } catch (e) {
     return error(res, e.message);

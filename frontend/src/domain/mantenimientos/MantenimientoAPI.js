@@ -6,7 +6,12 @@ export class MantenimientoApi {
   }
 
   async getAll() {
-    const response = await httpClient.get(this.url);
+    const response = await httpClient.get(this.url, {
+      headers: {
+        "Cache-Control": "no-cache, no-store, must-revalidate",
+        Pragma: "no-cache"
+      }
+    });
     return response.data.data || response.data || [];
   }
 

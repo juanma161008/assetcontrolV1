@@ -6,6 +6,11 @@ function createRes() {
   const res = {};
   res.statusCode = 200;
   res.payload = null;
+  res.headers = {};
+  res.setHeader = (name, value) => {
+    res.headers[String(name).toLowerCase()] = value;
+    return res;
+  };
   res.status = (code) => {
     res.statusCode = code;
     return res;
@@ -79,6 +84,14 @@ async function loadMantenimientosController() {
     }
   }));
 
+  vi.doMock("../src/application/notificaciones/CrearNotificacion.js", () => ({
+    default: class {
+      execute() {
+        return Promise.resolve();
+      }
+    }
+  }));
+
   const controller = await import("../src/interfaces/controllers/mantenimientos.controller.js");
   return { ...controller, stubs };
 }
@@ -99,6 +112,8 @@ describe("mantenimientos.controller", () => {
 
     expect(res.statusCode).toBe(200);
     expect(Array.isArray(res.payload.data)).toBe(true);
+    expect(res.headers["cache-control"]).toContain("no-store");
+    expect(res.headers.pragma).toBe("no-cache");
   });
 
   it("retorna error si activo no existe al crear en rama test", async () => {

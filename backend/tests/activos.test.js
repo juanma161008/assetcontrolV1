@@ -60,6 +60,43 @@ describe("ACTIVOS API", () => {
     activoId = res.body.data.id;
   });
 
+  it("Debe importar aires acondicionados sin campos de cómputo", async () => {
+    const res = await request(app)
+      .post("/api/activos/import")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        defaultEntidadId: 1,
+        activos: [{
+          activo: "8392",
+          nombre: "EQUIPO DE AIRE ACONDICIONADO CASSETTE 36.000 BTU",
+          marca: "BLUELINE",
+          modelo: "COV-3610A1",
+          serial: "70150007",
+          estado: "Disponible",
+          sede: "Sede Autopista",
+          areaPrincipal: "URGENCIA, CONSULTAS Y PROCEDIMIENTOS",
+          categoria_activo: "Aires acondicionados",
+          campos_especificos: {
+            capacidad_btu: "36.000 BTU",
+            conector: "POTENCIA CONSUMO (W): 5400",
+            observaciones: "Prueba de plantilla Aires QS"
+          }
+        }]
+      });
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.creados).toBe(1);
+    expect(res.body.data.errores).toEqual([]);
+
+    const list = await request(app)
+      .get("/api/activos")
+      .set("Authorization", `Bearer ${token}`);
+    const imported = list.body.data.find((item) => item.activo === "8392");
+    expect(imported.categoria_activo).toBe("Aires acondicionados");
+    expect(imported.equipo).toContain("AIRE ACONDICIONADO");
+    expect(imported.campos_especificos.conector).toContain("5400");
+  });
+
   it("Debe actualizar un activo", async () => {
     const res = await request(app)
       .put(`/api/activos/${activoId}`)

@@ -12,16 +12,22 @@ const DEFAULT_PERMISSIONS = [
   "ELIMINAR_MANTENIMIENTO",
   "GENERAR_ORDEN",
   "FIRMAR_ORDEN",
-  "FIRMAR_ORDEN_INTERVENTOR"
+  "FIRMAR_ORDEN_INTERVENTOR",
+  "FIRMAR_ORDEN_INTERVENTOR_AIRE",
+  "GENERAR_REPORTE_TECNICO"
 ];
 
 const INTERVENTOR_PERMISSION_NAME = "FIRMAR_ORDEN_INTERVENTOR";
 const INTERVENTOR_ROLE_NAME = "Interventor";
+const HVAC_INTERVENTOR_ROLE_NAME = "Interventor Aires acondicionados";
+const HVAC_INTERVENTOR_PERMISSION_NAME = "FIRMAR_ORDEN_INTERVENTOR_AIRE";
+const REPORTE_TECNICO_PERMISSION_NAME = "GENERAR_REPORTE_TECNICO";
 
 export default class PermisoPgRepository {
   constructor() {
     this.userPermissionsTableReady = false;
     this.interventorPermissionReady = false;
+    this.reporteTecnicoPermissionReady = false;
   }
 
   async ensureInterventorPermission() {
@@ -35,10 +41,14 @@ export default class PermisoPgRepository {
     }
 
     try {
+      // El cast ::varchar es necesario: sin el, Postgres no logra deducir un
+      // tipo consistente para $1 (aparece en un SELECT sin FROM y en un WHERE)
+      // y el INSERT falla en tiempo de parseo -- error que este try/catch
+      // dejaba pasar en silencio.
       await pool.query(
         `INSERT INTO permisos (nombre)
-         SELECT $1
-         WHERE NOT EXISTS (SELECT 1 FROM permisos WHERE nombre = $1)`,
+         SELECT $1::varchar
+         WHERE NOT EXISTS (SELECT 1 FROM permisos WHERE nombre = $1::varchar)`,
         [INTERVENTOR_PERMISSION_NAME]
       );
 
@@ -56,6 +66,70 @@ export default class PermisoPgRepository {
       // Las tablas de roles/permisos pueden no existir aun o la BD no permitir el insert.
     } finally {
       this.interventorPermissionReady = true;
+    }
+  }
+
+  async ensureHvacInterventorPermission() {
+    if (this.hvacInterventorPermissionReady) return;
+    if (process.env.NODE_ENV === "test") {
+      this.hvacInterventorPermissionReady = true;
+      return;
+    }
+
+    try {
+      await pool.query(
+        `INSERT INTO permisos (nombre)
+         SELECT $1::varchar
+         WHERE NOT EXISTS (SELECT 1 FROM permisos WHERE nombre = $1::varchar)`,
+        [HVAC_INTERVENTOR_PERMISSION_NAME]
+      );
+      await pool.query(
+        `INSERT INTO roles (nombre)
+         SELECT $1::varchar
+         WHERE NOT EXISTS (SELECT 1 FROM roles WHERE nombre ILIKE $1::varchar)`,
+        [HVAC_INTERVENTOR_ROLE_NAME]
+      );
+      await pool.query(
+        `INSERT INTO rol_permisos (rol_id, permiso_id)
+         SELECT r.id, p.id
+         FROM roles r, permisos p
+         WHERE r.nombre ILIKE $1 AND p.nombre = $2
+           AND NOT EXISTS (
+             SELECT 1 FROM rol_permisos rp WHERE rp.rol_id = r.id AND rp.permiso_id = p.id
+           )`,
+        [HVAC_INTERVENTOR_ROLE_NAME, HVAC_INTERVENTOR_PERMISSION_NAME]
+      );
+    } catch {
+      // El permiso queda disponible si existen las tablas de permisos y roles.
+    } finally {
+      this.hvacInterventorPermissionReady = true;
+    }
+  }
+
+  // A diferencia de ensureInterventorPermission, este permiso NO se asigna a ningun
+  // rol por defecto: solo debe quedar disponible en el catalogo para que el admin lo
+  // active persona por persona desde Usuarios > Permisos.
+  async ensureReporteTecnicoPermission() {
+    if (this.reporteTecnicoPermissionReady) {
+      return;
+    }
+
+    if (process.env.NODE_ENV === "test") {
+      this.reporteTecnicoPermissionReady = true;
+      return;
+    }
+
+    try {
+      await pool.query(
+        `INSERT INTO permisos (nombre)
+         SELECT $1::varchar
+         WHERE NOT EXISTS (SELECT 1 FROM permisos WHERE nombre = $1::varchar)`,
+        [REPORTE_TECNICO_PERMISSION_NAME]
+      );
+    } catch {
+      // La tabla de permisos puede no existir aun o la BD no permitir el insert.
+    } finally {
+      this.reporteTecnicoPermissionReady = true;
     }
   }
 
@@ -80,6 +154,7 @@ export default class PermisoPgRepository {
 
   async getPermisosByRol(rolId) {
     await this.ensureInterventorPermission();
+    await this.ensureHvacInterventorPermission();
 
     const res = await pool.query(
       `SELECT p.nombre FROM permisos p
@@ -98,13 +173,17 @@ export default class PermisoPgRepository {
 
   async getPermisosCatalogo() {
     await this.ensureInterventorPermission();
+    await this.ensureHvacInterventorPermission();
+    await this.ensureReporteTecnicoPermission();
 
     try {
       const res = await pool.query(
         "SELECT nombre FROM permisos ORDER BY nombre ASC"
       );
       if (Array.isArray(res.rows) && res.rows.length) {
-        return res.rows.map((row) => row.nombre);
+        const permisos = new Set(res.rows.map((row) => String(row.nombre || "").trim()).filter(Boolean));
+        DEFAULT_PERMISSIONS.forEach((permission) => permisos.add(permission));
+        return Array.from(permisos).sort((a, b) => a.localeCompare(b, "es", { sensitivity: "base" }));
       }
       return DEFAULT_PERMISSIONS;
     } catch {

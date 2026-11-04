@@ -26,6 +26,8 @@ function mapDocumentoData(datos, orden) {
       nombre: datos.activo_nombre,
       serial: datos.serial,
       equipo: datos.equipo,
+      categoria_activo: datos.categoria_activo,
+      campos_especificos: datos.campos_especificos || {},
       marca: datos.marca,
       modelo: datos.modelo,
       procesador: datos.procesador,
@@ -64,17 +66,76 @@ function mapDocumentoData(datos, orden) {
   };
 }
 
-async function renderHtmlToPdf(html) {
+async function launchBrowser() {
   const executablePath = resolveChromiumPath();
-  const browser = await puppeteer.launch({
-    executablePath,
-    args: ["--no-sandbox", "--disable-setuid-sandbox"]
-  });
+
+  try {
+    return await puppeteer.launch({
+      executablePath,
+      args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
+      // Set PUPPETEER_DUMPIO=true temporarily to capture Chromium startup
+      // output in the backend log when diagnosing a machine-specific failure.
+      dumpio: process.env.PUPPETEER_DUMPIO === "true"
+    });
+  } catch (error) {
+    error.message = `No se pudo iniciar el navegador para generar el PDF (${executablePath}): ${error.message}`;
+    throw error;
+  }
+}
+
+async function renderHtmlToPdf(html) {
+  const browser = await launchBrowser();
 
   try {
     const page = await browser.newPage();
     await page.setContent(html, { waitUntil: "networkidle0" });
     return await page.pdf({ printBackground: true, preferCSSPageSize: true });
+  } finally {
+    await browser.close();
+  }
+}
+
+// Ancho de una hoja A4 a 96dpi, para que la captura conserve las proporciones
+// del mismo documento que se ve en pantalla y se imprime en el PDF.
+const A4_WIDTH_PX = 794;
+
+async function renderHtmlToPng(html) {
+  const browser = await launchBrowser();
+
+  try {
+    const page = await browser.newPage();
+    await page.setViewport({ width: A4_WIDTH_PX, height: 1123, deviceScaleFactor: 2 });
+    await page.setContent(html, { waitUntil: "networkidle0" });
+    return await page.screenshot({ type: "png", fullPage: true });
+  } finally {
+    await browser.close();
+  }
+}
+
+// Version en lote: abre un solo navegador y reutiliza una pestaña para varias
+// ordenes, en vez de lanzar/cerrar Chromium por cada una (lo que vuelve
+// impracticable un informe con decenas de ordenes). Entrega JPEG en vez de PNG
+// porque aqui la imagen es evidencia dentro de un PDF mas grande, no el
+// archivo final que descarga el usuario, y pesa varias veces menos.
+async function renderHtmlListToJpeg(htmls) {
+  const browser = await launchBrowser();
+
+  try {
+    const resultados = [];
+
+    for (const html of htmls) {
+      const page = await browser.newPage();
+      try {
+        await page.setViewport({ width: A4_WIDTH_PX, height: 1123, deviceScaleFactor: 1.5 });
+        await page.setContent(html, { waitUntil: "networkidle0" });
+        const buffer = await page.screenshot({ type: "jpeg", quality: 82, fullPage: true });
+        resultados.push(buffer);
+      } finally {
+        await page.close();
+      }
+    }
+
+    return resultados;
   } finally {
     await browser.close();
   }
@@ -88,17 +149,64 @@ export default class SimplePdfService {
     this.ordenRepo = ordenRepo;
   }
 
-  async generar(orden = {}) {
+  async obtenerHtml(orden = {}) {
     const datos = await this.ordenRepo.findDocumentData(orden.id);
     if (!datos) {
       throw new Error(`No se encontro informacion del documento para la orden ${orden?.numero || orden?.id}`);
     }
 
-    const html = buildMaintenanceOrderHtml({
+    return buildMaintenanceOrderHtml({
       ...mapDocumentoData(datos, orden),
       logos: { logoM5: getLogoM5DataUrl() }
     });
+  }
 
+  async generar(orden = {}) {
+    const html = await this.obtenerHtml(orden);
+    return renderHtmlToPdf(html);
+  }
+
+  async generarPng(orden = {}) {
+    const html = await this.obtenerHtml(orden);
+    return renderHtmlToPng(html);
+  }
+
+  // Genera una imagen JPEG de evidencia por cada orden, reutilizando un solo
+  // navegador. Devuelve un Map ordenId -> data URL, saltandose (sin
+  // interrumpir el resto) las ordenes cuyo documento no se pudo reconstruir.
+  async generarEvidenciasLote(ordenes = []) {
+    const validas = [];
+    const htmls = [];
+
+    for (const orden of ordenes) {
+      try {
+        const html = await this.obtenerHtml(orden);
+        validas.push(orden);
+        htmls.push(html);
+      } catch {
+        // Se omite esa orden puntual; el informe sigue con las demas.
+      }
+    }
+
+    if (htmls.length === 0) {
+      return new Map();
+    }
+
+    const buffers = await renderHtmlListToJpeg(htmls);
+    const mapa = new Map();
+    validas.forEach((orden, index) => {
+      const buffer = buffers[index];
+      if (buffer) {
+        mapa.set(orden.id, `data:image/jpeg;base64,${buffer.toString("base64")}`);
+      }
+    });
+
+    return mapa;
+  }
+
+  // Renderiza un documento HTML cualquiera (ej. el informe tecnico completo)
+  // a PDF, reutilizando el mismo Chromium que usan generar()/generarPng().
+  async generarPdfDesdeHtml(html) {
     return renderHtmlToPdf(html);
   }
 }

@@ -5,7 +5,8 @@ const DEFAULT_ROLES = [
   { id: 1, nombre: "Administrador" },
   { id: 2, nombre: "Tecnico" },
   { id: 3, nombre: "Usuario" },
-  { id: 4, nombre: "Interventor" }
+  { id: 4, nombre: "Interventor" },
+  { id: 5, nombre: "Interventor Aires acondicionados" }
 ];
 
 const INTERVENTOR_ROLE_NAME = "Interventor";
@@ -363,9 +364,15 @@ export default class UsuarioPgRepository {
     try {
       await pool.query(
         `INSERT INTO roles (nombre)
-         SELECT $1
-         WHERE NOT EXISTS (SELECT 1 FROM roles WHERE nombre ILIKE $1)`,
+         SELECT $1::varchar
+         WHERE NOT EXISTS (SELECT 1 FROM roles WHERE nombre ILIKE $1::varchar)`,
         [INTERVENTOR_ROLE_NAME]
+      );
+      await pool.query(
+        `INSERT INTO roles (nombre)
+         SELECT $1::varchar
+         WHERE NOT EXISTS (SELECT 1 FROM roles WHERE nombre ILIKE $1::varchar)`,
+        ["Interventor Aires acondicionados"]
       );
     } catch {
       // La tabla roles puede no existir o la BD no permitir el insert; no bloquear la app.
@@ -374,31 +381,34 @@ export default class UsuarioPgRepository {
     }
   }
 
-  async getInterventorRoleId() {
+  async getInterventorRoleId(categoriaActivo = "") {
+    const roleName = String(categoriaActivo || "").trim().toLowerCase() === "aires acondicionados"
+      ? "Interventor Aires acondicionados"
+      : INTERVENTOR_ROLE_NAME;
     if (this.interventorRoleId) {
-      return this.interventorRoleId;
+      if (roleName === INTERVENTOR_ROLE_NAME) return this.interventorRoleId;
     }
 
     await this.ensureInterventorRole();
 
     if (process.env.NODE_ENV === "test") {
-      return null;
+      return roleName === INTERVENTOR_ROLE_NAME ? null : 5;
     }
 
     try {
       const res = await pool.query(
         "SELECT id FROM roles WHERE nombre ILIKE $1 LIMIT 1",
-        [INTERVENTOR_ROLE_NAME]
+        [roleName]
       );
-      this.interventorRoleId = res.rows[0]?.id ?? null;
+      const roleId = res.rows[0]?.id ?? null;
+      if (roleName === INTERVENTOR_ROLE_NAME) this.interventorRoleId = roleId;
+      return roleId;
     } catch {
-      this.interventorRoleId = null;
+      return null;
     }
-
-    return this.interventorRoleId;
   }
 
-  async findInterventoresByEntidades(entidadIds = []) {
+  async findInterventoresByEntidades(entidadIds = [], categoriaActivo = "") {
     const normalizedIds = Array.from(
       new Set(
         (Array.isArray(entidadIds) ? entidadIds : [])
@@ -411,7 +421,7 @@ export default class UsuarioPgRepository {
       return [];
     }
 
-    const interventorRoleId = await this.getInterventorRoleId();
+    const interventorRoleId = await this.getInterventorRoleId(categoriaActivo);
     if (!interventorRoleId) {
       return [];
     }
@@ -434,11 +444,20 @@ export default class UsuarioPgRepository {
 
   async findRoles() {
     await this.ensureInterventorRole();
+    const defaultRolesByName = new Map(DEFAULT_ROLES.map((role) => [role.nombre.toLowerCase(), role]));
 
     try {
       const res = await pool.query("SELECT id, nombre FROM roles ORDER BY id ASC");
       if (Array.isArray(res.rows) && res.rows.length > 0) {
-        return res.rows;
+        const roles = res.rows.map((role) => {
+          const fallback = defaultRolesByName.get(String(role.nombre || "").toLowerCase());
+          return fallback ? { ...fallback, ...role } : role;
+        });
+        const names = new Set(roles.map((role) => String(role.nombre || "").toLowerCase()));
+        DEFAULT_ROLES.forEach((role) => {
+          if (!names.has(role.nombre.toLowerCase())) roles.push(role);
+        });
+        return roles.sort((a, b) => Number(a.id) - Number(b.id));
       }
       return DEFAULT_ROLES;
     } catch {

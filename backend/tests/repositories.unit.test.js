@@ -199,6 +199,115 @@ describe("Postgres repositories", () => {
     const found = await repo.findById(10);
     expect(found).toEqual({ id: 10, estado: "Firmada" });
     expect(pool.query).toHaveBeenLastCalledWith(expect.stringContaining("m.numero_reporte"), [10]);
+    expect(pool.query).toHaveBeenLastCalledWith(
+      expect.stringContaining("e.id = COALESCE(a.entidad_id, m.entidad_id)"),
+      [10]
+    );
+  });
+
+  it("OrdenPgRepository incluye puntos de red sin activo en el informe tecnico", async () => {
+    const repo = new OrdenPgRepository();
+    pool.query.mockResolvedValueOnce({ rows: [] });
+
+    await repo.findMantenimientosAprobadosPorPeriodo({
+      entidadIds: [4],
+      desde: "2026-08-01",
+      hasta: "2026-09-01"
+    });
+
+    expect(pool.query).toHaveBeenCalledWith(
+      expect.stringContaining("LEFT JOIN activos a ON a.id = m.activo_id"),
+      [[4], "2026-08-01", "2026-09-01", null]
+    );
+    expect(pool.query).toHaveBeenCalledWith(
+      expect.stringContaining("COALESCE(NULLIF(a.equipo, ''), 'Punto de Red') AS equipo"),
+      [[4], "2026-08-01", "2026-09-01", null]
+    );
+    expect(pool.query).toHaveBeenCalledWith(
+      expect.stringContaining("LOWER(TRIM(e.nombre)) = LOWER(TRIM(m.sede))"),
+      [[4], "2026-08-01", "2026-09-01", null]
+    );
+    expect(pool.query).toHaveBeenCalledWith(
+      expect.stringContaining("WHEN $4::text IS NULL THEN NOT"),
+      [[4], "2026-08-01", "2026-09-01", null]
+    );
+    expect(pool.query).toHaveBeenCalledWith(
+      expect.stringContaining("'aires acondicionados', 'aire acondicionado', 'hvac', 'climatizacion'"),
+      [[4], "2026-08-01", "2026-09-01", null]
+    );
+    expect(pool.query).toHaveBeenCalledWith(
+      expect.stringContaining("COALESCE(a.campos_especificos, '{}'::jsonb) ?| ARRAY["),
+      [[4], "2026-08-01", "2026-09-01", null]
+    );
+    expect(pool.query).toHaveBeenCalledWith(
+      expect.stringContaining("'tipo_aire', 'sede_archivo'"),
+      [[4], "2026-08-01", "2026-09-01", null]
+    );
+    expect(pool.query).not.toHaveBeenCalledWith(
+      expect.stringContaining("'ubicacion', 'conector'"),
+      expect.anything()
+    );
+  });
+
+  it("OrdenPgRepository filtra informes por categoría de activo", async () => {
+    const repo = new OrdenPgRepository();
+    pool.query.mockResolvedValueOnce({ rows: [] });
+
+    await repo.findMantenimientosAprobadosPorPeriodo({
+      entidadIds: [4],
+      desde: "2026-08-01",
+      hasta: "2026-09-01",
+      categoriaActivo: "Aires acondicionados"
+    });
+
+    expect(pool.query).toHaveBeenCalledWith(
+      expect.stringContaining("LOWER(TRIM(COALESCE(a.categoria_activo, ''))) IN ("),
+      [[4], "2026-08-01", "2026-09-01", "Aires acondicionados"]
+    );
+    expect(pool.query).toHaveBeenCalledWith(
+      expect.stringContaining("LOWER(TRIM(COALESCE(o.categoria_activo, ''))) IN ("),
+      [[4], "2026-08-01", "2026-09-01", "Aires acondicionados"]
+    );
+    expect(pool.query).toHaveBeenCalledWith(
+      expect.stringContaining("CONCAT_WS(' ', a.equipo, a.nombre, a.activo) ILIKE ANY"),
+      [[4], "2026-08-01", "2026-09-01", "Aires acondicionados"]
+    );
+    expect(pool.query).toHaveBeenCalledWith(
+      expect.stringContaining("~* '(^|[^[:alnum:]])split([^[:alnum:]]|$)'"),
+      [[4], "2026-08-01", "2026-09-01", "Aires acondicionados"]
+    );
+    expect(pool.query).toHaveBeenCalledWith(
+      expect.stringContaining("'capacidad_btu', 'btu', 'refrigerante', 'tipo_refrigerante'"),
+      [[4], "2026-08-01", "2026-09-01", "Aires acondicionados"]
+    );
+  });
+
+  it("UsuarioPgRepository busca interventores HVAC con rol separado por entidad", async () => {
+    const repo = new UsuarioPgRepository();
+    pool.query.mockResolvedValueOnce({ rows: [] });
+    pool.query.mockResolvedValueOnce({ rows: [{ id: 21, nombre: "Interventor HVAC" }] });
+
+    const interventores = await repo.findInterventoresByEntidades([4], "Aires acondicionados");
+
+    expect(interventores).toEqual([{ id: 21, nombre: "Interventor HVAC" }]);
+    expect(pool.query).toHaveBeenLastCalledWith(
+      expect.stringContaining("WHERE u.rol_id = $1 AND ue.entidad_id = ANY($2::int[])"),
+      [5, [4]]
+    );
+  });
+
+  it("UsuarioPgRepository expone el rol HVAC en el catálogo de creación de usuarios", async () => {
+    const repo = new UsuarioPgRepository();
+    pool.query.mockResolvedValueOnce({ rows: [
+      { id: 1, nombre: "Administrador" },
+      { id: 2, nombre: "Tecnico" },
+      { id: 3, nombre: "Usuario" },
+      { id: 4, nombre: "Interventor" }
+    ] });
+
+    const roles = await repo.findRoles();
+
+    expect(roles).toContainEqual({ id: 5, nombre: "Interventor Aires acondicionados" });
   });
 
   it("MantenimientoPgRepository buildNextNumeroReporte genera el siguiente numero correctamente", async () => {

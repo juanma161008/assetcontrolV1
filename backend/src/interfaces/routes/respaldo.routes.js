@@ -12,5 +12,6 @@ router.get("/configuracion", controller.obtenerConfiguracion);
 router.put("/configuracion", controller.guardarConfiguracion);
 router.post("/ejecutar", controller.ejecutarRespaldoAhora);
 router.get("/descargar", controller.descargarRespaldo);
+router.get("/documentos-png", controller.descargarDocumentosPng);
 
 export default router;
