@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-const DEFAULT_INTERVAL_MS = 20000;
+const DEFAULT_INTERVAL_MS = 60000;
 
 // Refresca datos en segundo plano de forma periodica y al volver a la pestaña/ventana,
 // sin mostrar loaders ni interrumpir al usuario, para que la informacion se mantenga

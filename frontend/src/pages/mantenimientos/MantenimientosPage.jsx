@@ -15,6 +15,7 @@ import { toProperCase } from "../../utils/formatters";
 import { imageToDataUrl } from "../../utils/imageToDataUrl";
 import useAnimatedPresence from "../../hooks/useAnimatedPresence";
 import useSilentAutoRefresh from "../../hooks/useSilentAutoRefresh";
+import PaginationControls, { usePaginatedItems } from "../../components/common/PaginationControls";
 import logoM5 from "../../assets/logos/logom5.png";
 import logoAssetControl from "../../assets/logos/logo-assetcontrol.png";
 import {
@@ -2755,6 +2756,18 @@ export default function MantenimientosPage({ selectedEntidadId }) {
     matchesMantenimientoFilters
   ]);
 
+  const mantenimientosPaginationResetKey = JSON.stringify([
+    deferredBuscar,
+    filtroTipo,
+    filtroEstado,
+    filtroTecnico,
+    filtroEquipo,
+    filtroActivoId,
+    filtroEntidadId,
+    categoriaMenu
+  ]);
+  const paginatedMantenimientos = usePaginatedItems(filtrados, 25, mantenimientosPaginationResetKey);
+
   const clearMantenimientoFilters = () => {
     setBuscar("");
     setFiltroTipo("");
@@ -3959,7 +3972,7 @@ export default function MantenimientosPage({ selectedEntidadId }) {
             </tr>
           </thead>
           <tbody>
-            {filtrados.map((m) => (
+            {paginatedMantenimientos.items.map((m) => (
               <tr key={m.id}>
                 {hasPermission(currentUser, "ELIMINAR_MANTENIMIENTO") && (
                   <td data-label="SELECCIONAR">
@@ -4035,6 +4048,15 @@ export default function MantenimientosPage({ selectedEntidadId }) {
           </tbody>
         </table>
       </div>
+      <PaginationControls
+        totalItems={filtrados.length}
+        page={paginatedMantenimientos.page}
+        pageSize={paginatedMantenimientos.pageSize}
+        pageCount={paginatedMantenimientos.pageCount}
+        onPageChange={paginatedMantenimientos.setPage}
+        onPageSizeChange={paginatedMantenimientos.setPageSize}
+        label="mantenimientos"
+      />
         </>
       )}
 

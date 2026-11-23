@@ -12,6 +12,7 @@ import { buildDocumentEmailHtml } from "../../utils/emailDocuments";
 import { toProperCase } from "../../utils/formatters";
 import useAnimatedPresence from "../../hooks/useAnimatedPresence";
 import useSilentAutoRefresh from "../../hooks/useSilentAutoRefresh";
+import PaginationControls, { usePaginatedItems } from "../../components/common/PaginationControls";
 import {
   ACTIVO_CATEGORY_OPTIONS,
   CATEGORY_SUMMARY_KEYS,
@@ -2391,6 +2392,20 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
     obtenerNombreEntidad
   ]);
 
+  const activosPaginationResetKey = JSON.stringify([
+    deferredSearch,
+    entidadActivaId,
+    activosQuickFilter,
+    activosFilterEstado,
+    activosFilterCategoria,
+    activosFilterTipoDisco,
+    activosFilterOs,
+    activosFilterAreaPrincipal,
+    categoriaMenuFilter,
+    normalizedColumnFilters
+  ]);
+  const paginatedActivos = usePaginatedItems(filteredActivos, 25, activosPaginationResetKey);
+
   const bajasByActivo = useMemo(() => {
     const map = new Map();
     (Array.isArray(bajas) ? bajas : []).forEach((baja) => {
@@ -3191,7 +3206,7 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
                 <td colSpan={(canSelectRows ? 15 : 14) - (isAiresAcondicionadosView ? 1 : 0)} className="no-data">No hay activos para mostrar</td>
               </tr>
             ) : (
-              filteredActivos.map((item) => {
+              paginatedActivos.items.map((item) => {
                 const bajaInfo = bajasByActivo.get(Number(item.id));
                 const bajaEstado = String(bajaInfo?.estado || "").toUpperCase();
                 const bajaPendiente = bajaEstado === "PENDIENTE";
@@ -3344,6 +3359,15 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
           </tbody>
         </table>
       </div>
+      <PaginationControls
+        totalItems={filteredActivos.length}
+        page={paginatedActivos.page}
+        pageSize={paginatedActivos.pageSize}
+        pageCount={paginatedActivos.pageCount}
+        onPageChange={paginatedActivos.setPage}
+        onPageSizeChange={paginatedActivos.setPageSize}
+        label="activos"
+      />
 
       {(isAdmin || bajas.length > 0) && (
         <section className="baja-panel">
