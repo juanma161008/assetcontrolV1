@@ -8,6 +8,7 @@ const DEFAULT_INTERVAL_MS = 20000;
 export default function useSilentAutoRefresh(refreshFn, { enabled = true, intervalMs = DEFAULT_INTERVAL_MS } = {}) {
   const refreshRef = useRef(refreshFn);
   const enabledRef = useRef(enabled);
+  const isRefreshingRef = useRef(false);
 
   useEffect(() => {
     refreshRef.current = refreshFn;
@@ -21,10 +22,17 @@ export default function useSilentAutoRefresh(refreshFn, { enabled = true, interv
     const tick = () => {
       if (!enabledRef.current) return;
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      if (isRefreshingRef.current) return;
+      isRefreshingRef.current = true;
       try {
-        Promise.resolve(refreshRef.current?.()).catch(() => {});
+        Promise.resolve(refreshRef.current?.())
+          .catch(() => {})
+          .finally(() => {
+            isRefreshingRef.current = false;
+          });
       } catch {
         // Un fallo de refresco en segundo plano no debe interrumpir al usuario.
+        isRefreshingRef.current = false;
       }
     };
 

@@ -14,9 +14,74 @@ import ConfiguracionRespaldoPgRepository from "../../infrastructure/repositories
 import OrdenPgRepository from "../../infrastructure/repositories/OrdenPgRepository.js";
 import SimplePdfService from "../../infrastructure/pdf/SimplePdfService.js";
 import EjecutarRespaldo from "../respaldo/EjecutarRespaldo.js";
+import pool from "../../infrastructure/database/postgres.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const BACKUP_CHECK_INTERVAL_MS = 15 * 60 * 1000;
+const DATABASE_MAINTENANCE_CHECK_INTERVAL_MS = 60 * 1000;
+const DATABASE_MAINTENANCE_LOCK_ID = 73482001;
+
+const getDatePartsInTimeZone = (date, timeZone) => {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23"
+  }).formatToParts(date);
+  return Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+};
+
+const runDailyDatabaseMaintenanceIfDue = async () => {
+  if (String(env.DATABASE_MAINTENANCE_ENABLED || "").toLowerCase() !== "true") return;
+
+  const timeZone = env.DATABASE_MAINTENANCE_TIME_ZONE || "America/Bogota";
+  const [configuredHourRaw, configuredMinuteRaw] = String(env.DATABASE_MAINTENANCE_HOUR || "02:00").split(":");
+  const configuredHour = Number(configuredHourRaw);
+  const configuredMinute = Number(configuredMinuteRaw);
+  if (
+    !Number.isInteger(configuredHour) || configuredHour < 0 || configuredHour > 23 ||
+    !Number.isInteger(configuredMinute) || configuredMinute < 0 || configuredMinute > 59
+  ) {
+    console.error("Hora invalida para el mantenimiento diario de la base de datos.");
+    return;
+  }
+
+  let client;
+  try {
+    const local = getDatePartsInTimeZone(new Date(), timeZone);
+    const nowMinutes = Number(local.hour) * 60 + Number(local.minute);
+    if (nowMinutes < configuredHour * 60 + configuredMinute) return;
+
+    const today = `${local.year}-${local.month}-${local.day}`;
+    if (runDailyDatabaseMaintenanceIfDue.lastRunDate === today) return;
+
+    client = await pool.connect();
+    const lockResult = await client.query(
+      "SELECT pg_try_advisory_lock($1) AS acquired",
+      [DATABASE_MAINTENANCE_LOCK_ID]
+    );
+    if (!lockResult.rows?.[0]?.acquired) return;
+
+    console.info(`Iniciando mantenimiento diario PostgreSQL (${today}, ${timeZone}).`);
+    await client.query("VACUUM (ANALYZE)");
+    runDailyDatabaseMaintenanceIfDue.lastRunDate = today;
+    console.info(`Mantenimiento diario PostgreSQL completado (${today}).`);
+  } catch (err) {
+    console.error("Error en mantenimiento diario de PostgreSQL:", err?.message || err);
+  } finally {
+    if (client) {
+      try {
+        await client.query("SELECT pg_advisory_unlock($1)", [DATABASE_MAINTENANCE_LOCK_ID]);
+      } catch {
+        // La conexion se libera aunque no se pueda liberar el bloqueo explicitamente.
+      }
+      client.release();
+    }
+  }
+};
 
 const isSameDay = (a, b) =>
   a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
@@ -181,4 +246,7 @@ export const startSchedulers = () => {
 
   runDailyBackupIfDue();
   setInterval(runDailyBackupIfDue, BACKUP_CHECK_INTERVAL_MS);
+
+  runDailyDatabaseMaintenanceIfDue();
+  setInterval(runDailyDatabaseMaintenanceIfDue, DATABASE_MAINTENANCE_CHECK_INTERVAL_MS);
 };

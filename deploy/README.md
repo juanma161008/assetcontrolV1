@@ -25,6 +25,8 @@ Si quieres usar Google Drive para los respaldos, crea una carpeta local y sincro
 El script toma `deploy/.env.production` por defecto como archivo de variables de respaldo. Si `pg_dump` no esta en el PATH, define `PG_DUMP_PATH` con la ruta completa al binario, ya sea en `deploy/.env.production` o al registrar la tarea.
 El respaldo diario tambien guarda un PDF con el diseño real de cada orden aprobada (logo, tarjetas, firmas). Para eso el contenedor `backend` incluye Chromium y `CHROMIUM_PATH=/usr/bin/chromium` ya viene configurado en su Dockerfile; si corres el backend fuera de Docker (desarrollo local), define `CHROMIUM_PATH` apuntando a un Chrome/Edge instalado o deja que se autodetecte.
 
+El backend ejecuta `VACUUM (ANALYZE)` diariamente a las 2:00 a. m. hora de `America/Bogota`. Esto actualiza estadisticas y recupera espacio reutilizable de PostgreSQL sin borrar activos ni mantenimientos. Puedes cambiarlo con `DATABASE_MAINTENANCE_TIME_ZONE` y `DATABASE_MAINTENANCE_HOUR`, o desactivarlo con `DATABASE_MAINTENANCE_ENABLED=false`. Los refrescos automaticos del navegador omiten el siguiente ciclo mientras haya uno en curso para evitar acumular solicitudes en conexiones lentas.
+
 ## 3) Levantar stack productivo
 
 ```bash
