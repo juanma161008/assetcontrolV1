@@ -219,10 +219,14 @@ export default class OrdenPgRepository {
          COALESCE(STRING_AGG(DISTINCT m.tipo, ', '), '') AS tipos_mantenimiento,
          COALESCE(STRING_AGG(DISTINCT NULLIF(a.areaprincipal, ''), ', '), '') AS areas_principales,
          COALESCE(STRING_AGG(DISTINCT NULLIF(a.areasecundaria, ''), ', '), '') AS areas_secundarias,
+         COALESCE(STRING_AGG(DISTINCT NULLIF(a.campos_especificos->>'ubicacion', ''), ', '), '') AS ubicaciones,
          COALESCE(STRING_AGG(DISTINCT e.nombre, ', '), '') AS entidades,
          COALESCE(array_remove(array_agg(DISTINCT e.id), NULL), '{}') AS entidades_ids,
+         COALESCE(array_remove(array_agg(DISTINCT od.mantenimiento_id), NULL), '{}') AS mantenimiento_ids,
          COALESCE(COUNT(DISTINCT od.mantenimiento_id), 0)::INT AS total_mantenimientos,
-         CASE WHEN COUNT(fd.id) > 0 THEN TRUE ELSE FALSE END AS firmada
+         CASE WHEN COUNT(DISTINCT fd.id) > 0 THEN TRUE ELSE FALSE END AS firmada,
+         COALESCE(BOOL_OR(fd.tipo = 'USUARIO'), FALSE) AS firma_usuario,
+         COALESCE(BOOL_OR(fd.tipo = 'INTERVENTOR'), FALSE) AS firma_interventor
        FROM ordenes o
        LEFT JOIN usuarios u ON u.id = o.creado_por
        LEFT JOIN usuarios iu ON iu.id = o.interventor_id
@@ -436,10 +440,14 @@ export default class OrdenPgRepository {
          COALESCE(STRING_AGG(DISTINCT m.tipo, ', '), '') AS tipos_mantenimiento,
          COALESCE(STRING_AGG(DISTINCT NULLIF(a.areaprincipal, ''), ', '), '') AS areas_principales,
          COALESCE(STRING_AGG(DISTINCT NULLIF(a.areasecundaria, ''), ', '), '') AS areas_secundarias,
+         COALESCE(STRING_AGG(DISTINCT NULLIF(a.campos_especificos->>'ubicacion', ''), ', '), '') AS ubicaciones,
          COALESCE(STRING_AGG(DISTINCT e.nombre, ', '), '') AS entidades,
          COALESCE(array_remove(array_agg(DISTINCT e.id), NULL), '{}') AS entidades_ids,
+         COALESCE(array_remove(array_agg(DISTINCT od.mantenimiento_id), NULL), '{}') AS mantenimiento_ids,
          COALESCE(COUNT(DISTINCT od.mantenimiento_id), 0)::INT AS total_mantenimientos,
-         CASE WHEN COUNT(fd.id) > 0 THEN TRUE ELSE FALSE END AS firmada
+         CASE WHEN COUNT(DISTINCT fd.id) > 0 THEN TRUE ELSE FALSE END AS firmada,
+         COALESCE(BOOL_OR(fd.tipo = 'USUARIO'), FALSE) AS firma_usuario,
+         COALESCE(BOOL_OR(fd.tipo = 'INTERVENTOR'), FALSE) AS firma_interventor
        FROM ordenes o
        LEFT JOIN usuarios u ON u.id = o.creado_por
        LEFT JOIN usuarios iu ON iu.id = o.interventor_id

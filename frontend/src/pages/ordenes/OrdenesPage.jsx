@@ -345,7 +345,7 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
         reportes: String(orden.reportes || "").toLowerCase(),
         ordenNumero: String(orden.numero || "").toLowerCase(),
         tiposMantenimiento: normalizeTipoValue(orden.tipos_mantenimiento || ""),
-        areas: `${orden.areas_principales || ""} ${orden.areas_secundarias || ""}`.toLowerCase(),
+        areas: `${orden.areas_principales || ""} ${orden.areas_secundarias || ""} ${orden.ubicaciones || ""}`.toLowerCase(),
         mes,
         dia
       };
@@ -1518,7 +1518,7 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
         />
         <input
           type="text"
-          placeholder="Buscar por área principal/secundaria..."
+          placeholder="Buscar por área o ubicación del aire..."
           value={searchArea}
           onChange={(event) => setSearchArea(event.target.value)}
           className="search-input"

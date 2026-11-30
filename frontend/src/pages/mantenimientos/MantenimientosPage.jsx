@@ -346,6 +346,25 @@ const getEstadoInicialByPlanificacion = (planificacion = "") =>
   String(planificacion || "").trim().toLowerCase() === "realizado" ? "Finalizado" : "En proceso";
 const getPlanificacionByEstado = (estado = "") =>
   normalizeEstado(estado) === "finalizado" ? "Realizado" : "Programado";
+
+const getEstadoFirmaOrden = (orden) => {
+  if (!orden) return "Sin orden";
+  const estado = normalizeEstado(orden.estado);
+  if (estado === "aprobada") return "Orden generada, firmada y aprobada";
+  if (estado === "pendiente interventor") return "Orden generada, pendiente firma interventor";
+  if (estado === "rechazada por interventor") return "Orden generada, requiere firma interventor";
+  if (estado === "firmada" || orden.firma_usuario || orden.usuario_firma) return "Orden generada, pendiente de envío";
+  return "Orden falta por firma";
+};
+
+const ESTADOS_FIRMA_ORDEN = [
+  "Sin orden",
+  "Orden falta por firma",
+  "Orden generada, pendiente de envío",
+  "Orden generada, pendiente firma interventor",
+  "Orden generada, requiere firma interventor",
+  "Orden generada, firmada y aprobada"
+];
 const getNumeroReporteMantenimiento = (mantenimiento = {}) =>
   String(
     mantenimiento.numeroReporte ??
@@ -597,6 +616,7 @@ export default function MantenimientosPage({ selectedEntidadId }) {
   const defaultTecnico = currentUserTecnico || formatTecnicoNombre(DEFAULT_TECNICO);
 
   const [mantenimientos, setMantenimientos] = useState([]);
+  const [ordenesRegistradas, setOrdenesRegistradas] = useState([]);
   const [activos, setActivos] = useState([]);
   const [entidades, setEntidades] = useState([]);
   const [usuarios, setUsuarios] = useState([]);
@@ -604,6 +624,10 @@ export default function MantenimientosPage({ selectedEntidadId }) {
   const deferredBuscar = useDeferredValue(buscar);
   const [filtroTipo, setFiltroTipo] = useState("");
   const [filtroEstado, setFiltroEstado] = useState("");
+  const [filtroFirmaOrden, setFiltroFirmaOrden] = useState("");
+  const [filtroMes, setFiltroMes] = useState("");
+  const [filtroAreaPrincipal, setFiltroAreaPrincipal] = useState("");
+  const [filtroAreaSecundaria, setFiltroAreaSecundaria] = useState("");
   const [filtroTecnico, setFiltroTecnico] = useState("");
   const [filtroActivoId, setFiltroActivoId] = useState("");
   const [filtroEntidadId, setFiltroEntidadId] = useState("");
@@ -632,6 +656,7 @@ export default function MantenimientosPage({ selectedEntidadId }) {
   const [numeroOrdenSugerido, setNumeroOrdenSugerido] = useState("");
   const [bulkFacturaTargets, setBulkFacturaTargets] = useState([]);
   const [ordenExistente, setOrdenExistente] = useState(null);
+  const [ordenesExistentesFormulario, setOrdenesExistentesFormulario] = useState([]);
   const [isOrderLoading, setIsOrderLoading] = useState(false);
   const [isSendingEmail, setIsSendingEmail] = useState(false);
   const [, setIsMobileLayout] = useState(() => isMobileViewport());
@@ -788,6 +813,37 @@ export default function MantenimientosPage({ selectedEntidadId }) {
     }, {});
   }, [activos]);
 
+  const buscarOrdenPorMantenimientoOActivo = useCallback((mantenimiento, ordenes = ordenesRegistradas) => {
+    const source = Array.isArray(ordenes) ? ordenes : [];
+    const mantenimientoId = String(mantenimiento?.id || "");
+    const ordenDirecta = source.find((orden) =>
+      (Array.isArray(orden.mantenimiento_ids) ? orden.mantenimiento_ids : [])
+        .some((id) => String(id) === mantenimientoId)
+    );
+    if (ordenDirecta) return ordenDirecta;
+
+    const activoRelacionado = activosById[String(mantenimiento?.activo_id || "")];
+    const clavesActivo = new Set([
+      mantenimiento?.activo,
+      mantenimiento?.activo_nombre,
+      mantenimiento?.activo_id,
+      activoRelacionado?.activo,
+      activoRelacionado?.nombre,
+      activoRelacionado?.id,
+      mantenimiento?.activo_id ? `activo #${mantenimiento.activo_id}` : "",
+      activoRelacionado?.id ? `activo #${activoRelacionado.id}` : ""
+    ].map((value) => normalizeSearchValue(value)).filter(Boolean));
+    if (!clavesActivo.size) return null;
+
+    return source.find((orden) => {
+      const activosOrden = String(orden?.activos || "")
+        .split(",")
+        .map((value) => normalizeSearchValue(value))
+        .filter(Boolean);
+      return activosOrden.some((value) => clavesActivo.has(value));
+    }) || null;
+  }, [activosById, ordenesRegistradas]);
+
   const entidadesById = useMemo(() => {
     return (Array.isArray(entidades) ? entidades : []).reduce((acc, entidad) => {
       const id = String(entidad?.id || "").trim();
@@ -938,6 +994,28 @@ export default function MantenimientosPage({ selectedEntidadId }) {
     ).trim();
   }, [activosById]);
 
+  const getMantenimientoAreaPrincipal = useCallback((mantenimiento) => {
+    const activoRelacionado = activosById[String(mantenimiento.activo_id || "")];
+    return String(
+      mantenimiento.area_principal ||
+      mantenimiento.areaPrincipal ||
+      activoRelacionado?.areaPrincipal ||
+      activoRelacionado?.areaprincipal ||
+      ""
+    ).trim();
+  }, [activosById]);
+
+  const getMantenimientoAreaSecundaria = useCallback((mantenimiento) => {
+    const activoRelacionado = activosById[String(mantenimiento.activo_id || "")];
+    return String(
+      mantenimiento.area_secundaria ||
+      mantenimiento.areaSecundaria ||
+      activoRelacionado?.areaSecundaria ||
+      activoRelacionado?.areasecundaria ||
+      ""
+    ).trim();
+  }, [activosById]);
+
   const mantenimientoCategoriaSummary = useMemo(() => {
     const source = Array.isArray(mantenimientosFiltradosPorEntidad) ? mantenimientosFiltradosPorEntidad : [];
     const summary = {
@@ -1003,6 +1081,31 @@ export default function MantenimientosPage({ selectedEntidadId }) {
       )
     ).sort((a, b) => a.localeCompare(b, "es", { sensitivity: "base" }));
   }, [mantenimientosFiltradosPorEntidad]);
+
+  const mantenimientoMesOptions = useMemo(() => {
+    const source = Array.isArray(mantenimientosFiltradosPorEntidad) ? mantenimientosFiltradosPorEntidad : [];
+    return Array.from(new Set(source.map((item) => toMonthKey(item.fecha)).filter(Boolean))).sort().reverse();
+  }, [mantenimientosFiltradosPorEntidad]);
+
+  const mantenimientoAreaPrincipalOptions = useMemo(() => {
+    const source = Array.isArray(mantenimientosFiltradosPorEntidad) ? mantenimientosFiltradosPorEntidad : [];
+    const options = new Map();
+    source.map(getMantenimientoAreaPrincipal).filter(Boolean).forEach((area) => {
+      const key = normalizeSearchValue(area);
+      if (!options.has(key)) options.set(key, area);
+    });
+    return Array.from(options.values()).sort((a, b) => a.localeCompare(b, "es", { sensitivity: "base" }));
+  }, [mantenimientosFiltradosPorEntidad, getMantenimientoAreaPrincipal]);
+
+  const mantenimientoAreaSecundariaOptions = useMemo(() => {
+    const source = Array.isArray(mantenimientosFiltradosPorEntidad) ? mantenimientosFiltradosPorEntidad : [];
+    const options = new Map();
+    source.map(getMantenimientoAreaSecundaria).filter(Boolean).forEach((area) => {
+      const key = normalizeSearchValue(area);
+      if (!options.has(key)) options.set(key, area);
+    });
+    return Array.from(options.values()).sort((a, b) => a.localeCompare(b, "es", { sensitivity: "base" }));
+  }, [mantenimientosFiltradosPorEntidad, getMantenimientoAreaSecundaria]);
 
   const mantenimientoTecnicoOptions = useMemo(() => {
     const source = Array.isArray(mantenimientosFiltradosPorEntidad) ? mantenimientosFiltradosPorEntidad : [];
@@ -1496,7 +1599,13 @@ export default function MantenimientosPage({ selectedEntidadId }) {
     }
 
     try {
-      const data = await mantenimientoService.getAll();
+      const [data, ordenesResponse] = await Promise.all([
+        mantenimientoService.getAll(),
+        httpClient.get("/api/ordenes").catch(() => null)
+      ]);
+      const ordenesData = ordenesResponse?.data?.data || ordenesResponse?.data || [];
+      const ordenesActuales = Array.isArray(ordenesData) ? ordenesData : [];
+      if (ordenesResponse) setOrdenesRegistradas(ordenesActuales);
       const normalizados = (Array.isArray(data) ? data : []).map((item) => ({
         ...item,
         entidad_id: item.entidad_id ?? item.activo_entidad_id ?? null,
@@ -1505,7 +1614,8 @@ export default function MantenimientosPage({ selectedEntidadId }) {
         areaPrincipal: String(item.area_principal || item.areaPrincipal || "").trim(),
         numeroReporte: getNumeroReporteMantenimiento(item),
         tipo: normalizePuntoRedTipo(item.tipo || ""),
-        tecnico: formatTecnicoNombre(item.tecnico || DEFAULT_TECNICO)
+        tecnico: formatTecnicoNombre(item.tecnico || DEFAULT_TECNICO),
+        estado_firma_orden: getEstadoFirmaOrden(buscarOrdenPorMantenimientoOActivo(item, ordenesActuales))
       }));
       setMantenimientos(normalizados);
     } catch (err) {
@@ -2504,17 +2614,30 @@ export default function MantenimientosPage({ selectedEntidadId }) {
     ));
 
     setOrdenExistente(null);
-    if (targetList.length === 1) {
+    setOrdenesExistentesFormulario([]);
+    const verificaciones = await Promise.all(targetList.map(async (mantenimiento) => {
       try {
-        const response = await httpClient.get(`/api/ordenes/por-mantenimiento/${targetList[0].id}`);
-        // La API responde { data: null } cuando aun no existe una orden para este
-        // mantenimiento: usar ?? (no ||) para no confundir ese null con la respuesta
-        // completa, que siempre es un objeto "truthy".
-        const orden = response.data?.data ?? null;
-        setOrdenExistente(orden);
+        const response = await httpClient.get(`/api/ordenes/por-mantenimiento/${mantenimiento.id}`);
+        const ordenApi = response.data?.data ?? null;
+        return {
+          mantenimientoId: String(mantenimiento.id),
+          mantenimientoLabel: `MT-${String(obtenerConsecutivoMantenimiento(mantenimiento.id) || mantenimiento.id).padStart(4, "0")}`,
+          orden: ordenApi || buscarOrdenPorMantenimientoOActivo(mantenimiento),
+          error: false
+        };
       } catch {
-        setOrdenExistente(null);
+        const ordenPorActivo = buscarOrdenPorMantenimientoOActivo(mantenimiento);
+        return {
+          mantenimientoId: String(mantenimiento.id),
+          mantenimientoLabel: `MT-${String(obtenerConsecutivoMantenimiento(mantenimiento.id) || mantenimiento.id).padStart(4, "0")}`,
+          orden: ordenPorActivo,
+          error: !ordenPorActivo
+        };
       }
+    }));
+    setOrdenesExistentesFormulario(verificaciones);
+    if (targetList.length === 1) {
+      setOrdenExistente(verificaciones[0]?.orden || null);
     }
 
     setShowModal(true);
@@ -2620,6 +2743,7 @@ export default function MantenimientosPage({ selectedEntidadId }) {
     setBulkFacturaTargets([]);
     setNumeroOrdenSugerido("");
     setOrdenExistente(null);
+    setOrdenesExistentesFormulario([]);
   };
 
   const buildMantenimientoSearchText = useCallback((mantenimiento) => {
@@ -2704,6 +2828,28 @@ export default function MantenimientosPage({ selectedEntidadId }) {
       return false;
     }
 
+    if (filtroFirmaOrden && mantenimiento.estado_firma_orden !== filtroFirmaOrden) {
+      return false;
+    }
+
+    if (filtroMes && toMonthKey(mantenimiento.fecha) !== filtroMes) {
+      return false;
+    }
+
+    if (
+      filtroAreaPrincipal &&
+      normalizeSearchValue(getMantenimientoAreaPrincipal(mantenimiento)) !== normalizeSearchValue(filtroAreaPrincipal)
+    ) {
+      return false;
+    }
+
+    if (
+      filtroAreaSecundaria &&
+      normalizeSearchValue(getMantenimientoAreaSecundaria(mantenimiento)) !== normalizeSearchValue(filtroAreaSecundaria)
+    ) {
+      return false;
+    }
+
     if (
       filtroTecnico &&
       normalizeSearchValue(formatTecnicoNombre(mantenimiento.tecnico || DEFAULT_TECNICO)) !== normalizeSearchValue(filtroTecnico)
@@ -2734,11 +2880,17 @@ export default function MantenimientosPage({ selectedEntidadId }) {
     filtroActivoId,
     filtroEntidadId,
     filtroEstado,
+    filtroFirmaOrden,
+    filtroMes,
+    filtroAreaPrincipal,
+    filtroAreaSecundaria,
     filtroTecnico,
     filtroTipo,
     categoriaMenu,
     getMantenimientoEquipo,
     getMantenimientoCategoria,
+    getMantenimientoAreaPrincipal,
+    getMantenimientoAreaSecundaria,
     isAdmin,
     mantenimientoSearchIndex
   ]);
@@ -2760,6 +2912,10 @@ export default function MantenimientosPage({ selectedEntidadId }) {
     deferredBuscar,
     filtroTipo,
     filtroEstado,
+    filtroFirmaOrden,
+    filtroMes,
+    filtroAreaPrincipal,
+    filtroAreaSecundaria,
     filtroTecnico,
     filtroEquipo,
     filtroActivoId,
@@ -2772,6 +2928,10 @@ export default function MantenimientosPage({ selectedEntidadId }) {
     setBuscar("");
     setFiltroTipo("");
     setFiltroEstado("");
+    setFiltroFirmaOrden("");
+    setFiltroMes("");
+    setFiltroAreaPrincipal("");
+    setFiltroAreaSecundaria("");
     setFiltroTecnico("");
     setFiltroEquipo("");
     setFiltroActivoId("");
@@ -2835,6 +2995,26 @@ export default function MantenimientosPage({ selectedEntidadId }) {
     const extra = facturaTargets.length - preview.length;
     return `${preview.join(", ")}${extra > 0 ? ` y ${extra} más` : ""}`;
   }, [facturaTargets, obtenerConsecutivoMantenimiento]);
+
+  const verificacionesOrdenTargets = useMemo(() => {
+    const byMaintenanceId = new Map(
+      ordenesExistentesFormulario.map((item) => [String(item.mantenimientoId), item])
+    );
+    return facturaTargets.map((mantenimiento) => byMaintenanceId.get(String(mantenimiento.id)) || {
+      mantenimientoId: String(mantenimiento.id),
+      mantenimientoLabel: `MT-${String(obtenerConsecutivoMantenimiento(mantenimiento.id) || mantenimiento.id).padStart(4, "0")}`,
+      orden: null,
+      error: true
+    });
+  }, [facturaTargets, ordenesExistentesFormulario, obtenerConsecutivoMantenimiento]);
+
+  const facturaTargetsSinOrden = useMemo(
+    () => facturaTargets.filter((mantenimiento) => {
+      const verificacion = verificacionesOrdenTargets.find((item) => item.mantenimientoId === String(mantenimiento.id));
+      return verificacion && !verificacion.error && !verificacion.orden;
+    }),
+    [facturaTargets, verificacionesOrdenTargets]
+  );
 
   const exportScopeConfig = useMemo(() => {
     const option =
@@ -2934,6 +3114,10 @@ export default function MantenimientosPage({ selectedEntidadId }) {
       filters.push(`Tipo: ${formatTipoMantenimiento(filtroTipo) || filtroTipo}`);
     }
     if (filtroEstado) filters.push(`Estado: ${filtroEstado}`);
+    if (filtroFirmaOrden) filters.push(`Firma de orden: ${filtroFirmaOrden}`);
+    if (filtroMes) filters.push(`Mes de búsqueda: ${formatMonthLabel(filtroMes)}`);
+    if (filtroAreaPrincipal) filters.push(`Área principal: ${filtroAreaPrincipal}`);
+    if (filtroAreaSecundaria) filters.push(`Área secundaria: ${filtroAreaSecundaria}`);
     if (filtroTecnico) filters.push(`Tecnico: ${filtroTecnico}`);
     if (filtroEquipo) filters.push(`Filtro equipo: ${filtroEquipo}`);
     if (filtroActivoId) {
@@ -2958,6 +3142,10 @@ export default function MantenimientosPage({ selectedEntidadId }) {
     categoriaMenuLabel,
     filtroTipo,
     filtroEstado,
+    filtroFirmaOrden,
+    filtroMes,
+    filtroAreaPrincipal,
+    filtroAreaSecundaria,
     filtroTecnico,
     filtroEquipo,
     filtroActivoId,
@@ -3887,6 +4075,56 @@ export default function MantenimientosPage({ selectedEntidadId }) {
 
         <select
           className="mantenimiento-filter-select"
+          value={filtroFirmaOrden}
+          onChange={(event) => setFiltroFirmaOrden(event.target.value)}
+          aria-label="Filtrar mantenimientos por estado de firma de la orden"
+        >
+          <option value="">Todos los estados de firma</option>
+          {ESTADOS_FIRMA_ORDEN.map((option) => (
+            <option key={`filtro-firma-${option}`} value={option}>{option}</option>
+          ))}
+        </select>
+
+        <select
+          className="mantenimiento-filter-select"
+          value={filtroMes}
+          onChange={(event) => setFiltroMes(event.target.value)}
+          aria-label="Filtrar mantenimientos por mes"
+        >
+          <option value="">Todos los meses</option>
+          {mantenimientoMesOptions.map((monthKey) => (
+            <option key={`filtro-mes-${monthKey}`} value={monthKey}>
+              {formatMonthLabel(monthKey)}
+            </option>
+          ))}
+        </select>
+
+        <select
+          className="mantenimiento-filter-select"
+          value={filtroAreaPrincipal}
+          onChange={(event) => setFiltroAreaPrincipal(event.target.value)}
+          aria-label="Filtrar mantenimientos por área principal"
+        >
+          <option value="">Todas las áreas principales</option>
+          {mantenimientoAreaPrincipalOptions.map((area) => (
+            <option key={`filtro-area-principal-${normalizeSearchValue(area)}`} value={area}>{area}</option>
+          ))}
+        </select>
+
+        <select
+          className="mantenimiento-filter-select"
+          value={filtroAreaSecundaria}
+          onChange={(event) => setFiltroAreaSecundaria(event.target.value)}
+          aria-label="Filtrar mantenimientos por área secundaria"
+        >
+          <option value="">Todas las áreas secundarias</option>
+          {mantenimientoAreaSecundariaOptions.map((area) => (
+            <option key={`filtro-area-secundaria-${normalizeSearchValue(area)}`} value={area}>{area}</option>
+          ))}
+        </select>
+
+        <select
+          className="mantenimiento-filter-select"
           value={filtroTecnico}
           onChange={(event) => setFiltroTecnico(event.target.value)}
           aria-label="Filtrar mantenimientos por técnico"
@@ -3963,10 +4201,13 @@ export default function MantenimientosPage({ selectedEntidadId }) {
               <th>N.º reporte</th>
               <th>N.º activo</th>
               <th>Tipo de equipo</th>
+              <th>Área principal</th>
+              <th>Área secundaria</th>
               <th>Tipo</th>
               <th>Cambio de partes</th>
               <th>Planificación</th>
               <th>Estado</th>
+              <th>Firma de orden</th>
               <th>Técnico</th>
               <th>Acciones</th>
             </tr>
@@ -3989,6 +4230,8 @@ export default function MantenimientosPage({ selectedEntidadId }) {
                 <td data-label="N.º REPORTE">{getNumeroReporteMantenimiento(m) || "-"}</td>
                 <td data-label="N.º ACTIVO">{numeroActivo(m)}</td>
                 <td data-label="TIPO DE EQUIPO">{getMantenimientoEquipo(m) || "-"}</td>
+                <td data-label="ÁREA PRINCIPAL">{getMantenimientoAreaPrincipal(m) || "-"}</td>
+                <td data-label="ÁREA SECUNDARIA">{getMantenimientoAreaSecundaria(m) || "-"}</td>
                 <td data-label="TIPO">{formatTipoMantenimiento(m.tipo) || "-"}</td>
                 <td data-label="CAMBIO DE PARTES">{m.cambio_partes || m.cambioPartes || "-"}</td>
                 <td data-label="Planificación">{getPlanificacionByEstado(m.estado)}</td>
@@ -3996,6 +4239,9 @@ export default function MantenimientosPage({ selectedEntidadId }) {
                   <span className={`estado-pill estado-${getEstadoUiToken(m)}`}>
                     {getEstadoLabelOrDash(m)}
                   </span>
+                </td>
+                <td data-label="FIRMA DE ORDEN">
+                  <span className="estado-pill">{m.estado_firma_orden || "Sin orden"}</span>
                 </td>
                 <td data-label="TÉCNICO">{formatTecnicoNombre(m.tecnico || DEFAULT_TECNICO)}</td>
                 <td data-label="ACCIONES" className="actions-cell">
@@ -4289,6 +4535,9 @@ export default function MantenimientosPage({ selectedEntidadId }) {
               mantenimientoConsecutivo={obtenerConsecutivoMantenimiento((facturaTargets[0] || modalMantenimiento || {}).id)}
               numeroOrdenSugerido={numeroOrdenSugerido}
               ordenExistente={facturaTargets.length === 1 ? ordenExistente : null}
+              ordenesExistentes={verificacionesOrdenTargets}
+              cantidadTargetsSinOrden={facturaTargetsSinOrden.length}
+              hayErrorVerificacionOrden={verificacionesOrdenTargets.some((item) => item.error)}
               onClose={cerrarFactura}
               isProcessing={isOrderLoading}
               bulkSelectionCount={facturaTargets.length}
@@ -4297,7 +4546,15 @@ export default function MantenimientosPage({ selectedEntidadId }) {
                 // La orden se guarda en la base de datos aunque aun no tenga firma
                 // (queda "pendiente por firma"); generarOrdenParaMantenimiento ya
                 // omite el paso de firmar cuando usuarioFirma viene vacio.
-                await generarOrdenesConFactura(facturaPayload, facturaTargets);
+                if (verificacionesOrdenTargets.some((item) => item.error)) {
+                  setError("No se pudo verificar si todos los mantenimientos ya tienen orden. Cierra y vuelve a abrir el formulario antes de generar.");
+                  return;
+                }
+                if (facturaTargetsSinOrden.length === 0) {
+                  setError("Todos los mantenimientos seleccionados ya tienen una orden generada.");
+                  return;
+                }
+                await generarOrdenesConFactura(facturaPayload, facturaTargetsSinOrden);
               }}
             />
           ) : (

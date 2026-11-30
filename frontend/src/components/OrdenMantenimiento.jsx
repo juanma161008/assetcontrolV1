@@ -71,6 +71,15 @@ const escapeHtml = (value) =>
 const facturaTieneFirmasCompletas = (payload = {}) =>
   Boolean(String(payload.usuarioFirma || "").trim());
 
+const getOrdenExistenteLabel = (orden = {}) => {
+  const estado = String(orden.estado || "").trim().toLowerCase();
+  if (estado === "aprobada") return "Orden generada, firmada y aprobada";
+  if (estado === "pendiente interventor") return "Orden generada, pendiente firma interventor";
+  if (estado === "rechazada por interventor") return "Orden generada, requiere firma interventor";
+  if (estado === "firmada" || orden.firma_usuario || orden.usuario_firma) return "Orden generada, pendiente de envío";
+  return "Orden falta por firma";
+};
+
 // Texto legal que se muestra antes de habilitar cualquier firma.
 const LEGAL_DECLARATION = {
   title: "Declaración Legal y Autorización de Tratamiento de Datos Personales",
@@ -137,6 +146,9 @@ export default function FacturaMantenimiento({
   mantenimientoConsecutivo,
   numeroOrdenSugerido,
   ordenExistente,
+  ordenesExistentes,
+  cantidadTargetsSinOrden,
+  hayErrorVerificacionOrden,
   isProcessing,
   bulkSelectionCount,
   bulkSelectionSummary
@@ -821,10 +833,38 @@ export default function FacturaMantenimiento({
       </div>
 
       <h1 className="factura-titulo">Orden De Mantenimiento</h1>
+      {ordenExistente && (
+        <div className="factura-bulk-banner" role="status">
+          <strong>{getOrdenExistenteLabel(ordenExistente)}:</strong>{" "}
+          {ordenExistente.numero || `#${ordenExistente.id}`}.
+        </div>
+      )}
+      {bulkSelectionCount <= 1 && hayErrorVerificacionOrden && (
+        <div className="factura-bulk-banner" role="alert">
+          No se pudo verificar si este mantenimiento ya tiene una orden. Cierra y vuelve a abrir el formulario antes de generar.
+        </div>
+      )}
       {bulkSelectionCount > 1 && (
         <div className="factura-bulk-banner" role="status" aria-live="polite">
-          Se aplicará a {bulkSelectionCount} mantenimientos seleccionados.
-          {bulkSelectionSummary ? ` ${bulkSelectionSummary}` : ""}
+          <p>
+            Se verificaron {bulkSelectionCount} mantenimientos seleccionados.
+            {bulkSelectionSummary ? ` ${bulkSelectionSummary}` : ""}
+            {cantidadTargetsSinOrden > 0
+              ? ` Se generará orden para ${cantidadTargetsSinOrden} sin orden previa.`
+              : " No hay mantenimientos disponibles para generar una orden nueva."}
+          </p>
+          <ul>
+            {(Array.isArray(ordenesExistentes) ? ordenesExistentes : []).map((item) => (
+              <li key={`orden-check-${item.mantenimientoId}`}>
+                <strong>{item.mantenimientoLabel}:</strong>{" "}
+                {item.error
+                  ? "No se pudo verificar"
+                  : item.orden
+                    ? `${getOrdenExistenteLabel(item.orden)}: ${item.orden.numero || `#${item.orden.id}`}`
+                    : "Sin orden generada"}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
@@ -930,7 +970,7 @@ export default function FacturaMantenimiento({
                 onClick={handleGenerarOrden}
                 className="btn-imprimir"
                 type="button"
-                disabled={isProcessing}
+                disabled={isProcessing || hayErrorVerificacionOrden || (bulkSelectionCount > 1 && cantidadTargetsSinOrden === 0)}
               >
                 {isProcessing
                   ? "Generando..."
@@ -1086,6 +1126,14 @@ FacturaMantenimiento.propTypes = {
   mantenimientoConsecutivo: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
   numeroOrdenSugerido: PropTypes.string,
   ordenExistente: PropTypes.object,
+  ordenesExistentes: PropTypes.arrayOf(PropTypes.shape({
+    mantenimientoId: PropTypes.string,
+    mantenimientoLabel: PropTypes.string,
+    orden: PropTypes.object,
+    error: PropTypes.bool
+  })),
+  cantidadTargetsSinOrden: PropTypes.number,
+  hayErrorVerificacionOrden: PropTypes.bool,
   isProcessing: PropTypes.bool,
   bulkSelectionCount: PropTypes.number,
   bulkSelectionSummary: PropTypes.string
@@ -1100,6 +1148,9 @@ FacturaMantenimiento.defaultProps = {
   mantenimientoConsecutivo: null,
   numeroOrdenSugerido: "",
   ordenExistente: null,
+  ordenesExistentes: [],
+  cantidadTargetsSinOrden: 0,
+  hayErrorVerificacionOrden: false,
   isProcessing: false,
   bulkSelectionCount: 0,
   bulkSelectionSummary: ""

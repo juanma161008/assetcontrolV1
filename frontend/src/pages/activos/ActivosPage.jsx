@@ -3084,7 +3084,9 @@ export default function ActivosPage({ selectedEntidadId, selectedEntidadNombre }
           <input
             id="activos-global-search"
             type="text"
-            placeholder="Buscar por activo, categoria, equipo, serial, marca, modelo, area principal o secundaria, RAM, disco o sistema..."
+            placeholder={isAiresAcondicionadosView
+              ? "Buscar aire por ubicación, tipo, activo, serial, marca o modelo..."
+              : "Buscar por activo, categoria, equipo, serial, marca, modelo, area principal o secundaria, ubicacion, RAM, disco o sistema..."}
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             className="search-input"
