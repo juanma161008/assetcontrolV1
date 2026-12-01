@@ -80,6 +80,7 @@ async function launchBrowser() {
       userDataDir,
       enableExtensions: true,
       timeout: 60000,
+      protocolTimeout: 540000,
       args: [
         "--no-sandbox",
         "--disable-setuid-sandbox",
@@ -114,7 +115,13 @@ async function renderHtmlToPdf(html) {
 
   try {
     const page = await session.browser.newPage();
-    await page.setContent(html, { waitUntil: "networkidle0" });
+    await page.setContent(html, { waitUntil: "load", timeout: 0 });
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await Promise.all(
+        Array.from(document.images || []).map((image) => image.decode().catch(() => {}))
+      );
+    });
     return await page.pdf({
       printBackground: true,
       preferCSSPageSize: true,
