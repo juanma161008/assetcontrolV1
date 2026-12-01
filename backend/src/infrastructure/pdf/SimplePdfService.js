@@ -115,7 +115,11 @@ async function renderHtmlToPdf(html) {
   try {
     const page = await session.browser.newPage();
     await page.setContent(html, { waitUntil: "networkidle0" });
-    return await page.pdf({ printBackground: true, preferCSSPageSize: true });
+    return await page.pdf({
+      printBackground: true,
+      preferCSSPageSize: true,
+      pageRanges: ""
+    });
   } finally {
     await closeBrowserSession(session);
   }

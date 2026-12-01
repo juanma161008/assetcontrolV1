@@ -112,7 +112,6 @@ export function buildReporteTecnicoHtml({
       .orden-card {
         display: flex; gap: 12px; align-items: flex-start;
         border: 1px solid #d9e3f5; border-radius: 8px; padding: 10px; margin-bottom: 8px; background: #f8fbff;
-        break-inside: avoid-page; page-break-inside: avoid;
       }
       .orden-punto-red { border: 2px solid #0b3d91; background: #edf5ff; }
       .punto-red-etiqueta { display: inline-block; margin-bottom: 5px; padding: 3px 7px; border-radius: 5px; background: #0b3d91; color: #fff; font-size: 10px; font-weight: 700; }
