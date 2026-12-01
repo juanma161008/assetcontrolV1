@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
@@ -68,30 +69,55 @@ function mapDocumentoData(datos, orden) {
 
 async function launchBrowser() {
   const executablePath = resolveChromiumPath();
+  const profileRoot = path.resolve(__dirname, "../../../../tmp/puppeteer-profiles");
+  await mkdir(profileRoot, { recursive: true });
+  const userDataDir = await mkdtemp(path.join(profileRoot, "pdf-"));
 
   try {
-    return await puppeteer.launch({
+    const browser = await puppeteer.launch({
       executablePath,
-      args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
+      headless: true,
+      userDataDir,
+      enableExtensions: true,
+      timeout: 60000,
+      args: [
+        "--no-sandbox",
+        "--disable-setuid-sandbox",
+        "--disable-dev-shm-usage",
+        "--disable-gpu",
+        "--password-store=basic",
+        "--no-first-run",
+        "--no-default-browser-check"
+      ],
       // Set PUPPETEER_DUMPIO=true temporarily to capture Chromium startup
       // output in the backend log when diagnosing a machine-specific failure.
       dumpio: process.env.PUPPETEER_DUMPIO === "true"
     });
+    return { browser, userDataDir };
   } catch (error) {
-    error.message = `No se pudo iniciar el navegador para generar el PDF (${executablePath}): ${error.message}`;
+    await rm(userDataDir, { recursive: true, force: true }).catch(() => {});
+    error.message = `No se pudo iniciar el navegador para generar el PDF (${executablePath}): ${error.message}. Perfil temporal: ${userDataDir}. Si persiste, define PUPPETEER_DUMPIO=true para registrar el stderr completo.`;
     throw error;
   }
 }
 
+async function closeBrowserSession(session) {
+  try {
+    await session.browser.close();
+  } finally {
+    await rm(session.userDataDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 async function renderHtmlToPdf(html) {
-  const browser = await launchBrowser();
+  const session = await launchBrowser();
 
   try {
-    const page = await browser.newPage();
+    const page = await session.browser.newPage();
     await page.setContent(html, { waitUntil: "networkidle0" });
     return await page.pdf({ printBackground: true, preferCSSPageSize: true });
   } finally {
-    await browser.close();
+    await closeBrowserSession(session);
   }
 }
 
@@ -100,15 +126,15 @@ async function renderHtmlToPdf(html) {
 const A4_WIDTH_PX = 794;
 
 async function renderHtmlToPng(html) {
-  const browser = await launchBrowser();
+  const session = await launchBrowser();
 
   try {
-    const page = await browser.newPage();
+    const page = await session.browser.newPage();
     await page.setViewport({ width: A4_WIDTH_PX, height: 1123, deviceScaleFactor: 2 });
     await page.setContent(html, { waitUntil: "networkidle0" });
     return await page.screenshot({ type: "png", fullPage: true });
   } finally {
-    await browser.close();
+    await closeBrowserSession(session);
   }
 }
 
@@ -118,13 +144,13 @@ async function renderHtmlToPng(html) {
 // porque aqui la imagen es evidencia dentro de un PDF mas grande, no el
 // archivo final que descarga el usuario, y pesa varias veces menos.
 async function renderHtmlListToJpeg(htmls) {
-  const browser = await launchBrowser();
+  const session = await launchBrowser();
 
   try {
     const resultados = [];
 
     for (const html of htmls) {
-      const page = await browser.newPage();
+      const page = await session.browser.newPage();
       try {
         await page.setViewport({ width: A4_WIDTH_PX, height: 1123, deviceScaleFactor: 1.5 });
         await page.setContent(html, { waitUntil: "networkidle0" });
@@ -137,7 +163,7 @@ async function renderHtmlListToJpeg(htmls) {
 
     return resultados;
   } finally {
-    await browser.close();
+    await closeBrowserSession(session);
   }
 }
 
