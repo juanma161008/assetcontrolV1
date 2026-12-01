@@ -151,19 +151,32 @@ async function renderHtmlListToJpeg(htmls) {
   const session = await launchBrowser();
 
   try {
-    const resultados = [];
+    const resultados = new Array(htmls.length).fill(null);
+    const workerCount = Math.min(4, htmls.length);
+    let nextIndex = 0;
 
-    for (const html of htmls) {
+    await Promise.all(Array.from({ length: workerCount }, async () => {
       const page = await session.browser.newPage();
+      await page.setViewport({ width: A4_WIDTH_PX, height: 1123, deviceScaleFactor: 1 });
+
       try {
-        await page.setViewport({ width: A4_WIDTH_PX, height: 1123, deviceScaleFactor: 1.5 });
-        await page.setContent(html, { waitUntil: "networkidle0" });
-        const buffer = await page.screenshot({ type: "jpeg", quality: 82, fullPage: true });
-        resultados.push(buffer);
+        while (nextIndex < htmls.length) {
+          const index = nextIndex;
+          nextIndex += 1;
+          try {
+            await page.setContent(htmls[index], { waitUntil: "load", timeout: 90000 });
+            await page.evaluate(() => Promise.all(
+              Array.from(document.images || []).map((image) => image.decode().catch(() => {}))
+            ));
+            resultados[index] = await page.screenshot({ type: "jpeg", quality: 78, fullPage: true });
+          } catch {
+            // Una evidencia dañada no debe impedir que se genere el informe completo.
+          }
+        }
       } finally {
         await page.close();
       }
-    }
+    }));
 
     return resultados;
   } finally {
@@ -208,7 +221,36 @@ export default class SimplePdfService {
     const validas = [];
     const htmls = [];
 
-    for (const orden of ordenes) {
+    if (typeof this.ordenRepo.findDocumentDataByIds === "function") {
+      const ordenesValidas = (Array.isArray(ordenes) ? ordenes : []).filter((orden) => orden?.id);
+      const datosPorOrden = new Map();
+      try {
+        const filas = await this.ordenRepo.findDocumentDataByIds(ordenesValidas.map((orden) => orden.id));
+        (Array.isArray(filas) ? filas : []).forEach((fila) => {
+          const key = String(fila.orden_id);
+          if (!datosPorOrden.has(key)) datosPorOrden.set(key, fila);
+        });
+      } catch {
+        // Fallback below retains evidence for repositories without batch support.
+      }
+
+      for (const orden of ordenesValidas) {
+        const datos = datosPorOrden.get(String(orden.id));
+        if (!datos) continue;
+        try {
+          htmls.push(buildMaintenanceOrderHtml({
+            ...mapDocumentoData(datos, orden),
+            logos: { logoM5: getLogoM5DataUrl() }
+          }));
+          validas.push(orden);
+        } catch {
+          // Se omite esa orden puntual; el informe sigue con las demás.
+        }
+      }
+      datosPorOrden.clear();
+    }
+
+    if (!htmls.length) for (const orden of ordenes) {
       try {
         const html = await this.obtenerHtml(orden);
         validas.push(orden);
@@ -229,6 +271,7 @@ export default class SimplePdfService {
       if (buffer) {
         mapa.set(orden.id, `data:image/jpeg;base64,${buffer.toString("base64")}`);
       }
+      buffers[index] = null;
     });
 
     return mapa;

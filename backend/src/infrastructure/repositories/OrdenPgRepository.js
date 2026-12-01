@@ -332,6 +332,72 @@ export default class OrdenPgRepository {
     return res.rows[0] || null;
   }
 
+  async findDocumentDataByIds(ids = []) {
+    await this.ensureInterventorColumns();
+    const orderIds = Array.from(new Set((Array.isArray(ids) ? ids : [])
+      .map(Number)
+      .filter((id) => Number.isInteger(id) && id > 0)));
+    if (!orderIds.length) return [];
+
+    const res = await pool.query(
+      `SELECT
+         o.id AS orden_id,
+         o.numero, o.fecha AS orden_fecha, o.estado,
+         o.firmante_nombre, o.firmante_area, o.firmante_cargo,
+         iu.nombre AS interventor_nombre,
+         o.comentario_interventor,
+         MAX(ufd.firma_base64) AS usuario_firma,
+         MAX(ifd.firma_base64) AS interventor_firma,
+         m.id AS mantenimiento_id,
+         m.tipo AS mantenimiento_tipo,
+         m.descripcion AS mantenimiento_descripcion,
+         m.cambio_partes,
+         m.fecha AS mantenimiento_fecha,
+         tec.nombre AS tecnico_nombre,
+         a.id AS activo_id,
+         COALESCE(NULLIF(a.activo, ''), NULLIF(m.numero_reporte, ''), 'Punto de Red') AS activo,
+         COALESCE(NULLIF(a.nombre, ''), 'Punto de Red') AS activo_nombre,
+         a.serial,
+         COALESCE(NULLIF(a.equipo, ''), 'Punto de Red') AS equipo,
+         a.categoria_activo,
+         a.campos_especificos,
+         a.marca,
+         a.modelo,
+         a.procesador,
+         a.ram,
+         a.tiporam,
+         a.tipodisco,
+         a.hdd,
+         a.os,
+         COALESCE(NULLIF(a.areaprincipal, ''), NULLIF(m.area_principal, '')) AS areaprincipal,
+         a.areasecundaria,
+         COALESCE(NULLIF(a.sede, ''), NULLIF(m.sede, ''), e.nombre) AS sede,
+         a.estado AS activo_estado,
+         e.nombre AS entidad_nombre
+       FROM ordenes o
+       LEFT JOIN usuarios iu ON iu.id = o.interventor_id
+       LEFT JOIN orden_detalle od ON od.orden_id = o.id
+       LEFT JOIN mantenimientos m ON m.id = od.mantenimiento_id
+       LEFT JOIN usuarios tec ON tec.id = m.tecnico_id
+       LEFT JOIN activos a ON a.id = m.activo_id
+       LEFT JOIN entidades e ON e.id = COALESCE(a.entidad_id, m.entidad_id)
+       LEFT JOIN firmas_digitales ufd ON ufd.orden_id = o.id AND ufd.tipo = 'USUARIO'
+       LEFT JOIN firmas_digitales ifd ON ifd.orden_id = o.id AND ifd.tipo = 'INTERVENTOR'
+       WHERE o.id = ANY($1::int[])
+       GROUP BY
+         o.id, o.numero, o.fecha, o.estado, o.firmante_nombre, o.firmante_area, o.firmante_cargo,
+         iu.nombre, o.comentario_interventor,
+         m.id, m.tipo, m.descripcion, m.cambio_partes, m.fecha, m.numero_reporte, m.area_principal, m.sede,
+         tec.nombre, a.id, a.activo, a.nombre, a.serial, a.equipo, a.categoria_activo,
+         a.campos_especificos, a.marca, a.modelo,
+         a.procesador, a.ram, a.tiporam, a.tipodisco, a.hdd, a.os, a.areaprincipal,
+         a.areasecundaria, a.sede, a.estado, e.nombre
+       ORDER BY o.id, m.id`,
+      [orderIds]
+    );
+    return res.rows;
+  }
+
   // Para el informe tecnico gerencial: cuentan TODOS los mantenimientos (de
   // cualquier tipo: Preventivo, Correctivo, Preventivo Punto De Red, etc.) de
   // las entidades y el periodo dados que ya tienen una orden Aprobada (firmada
