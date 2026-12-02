@@ -144,7 +144,7 @@ export function buildReporteTecnicoHtml({
       .equipo-grupo { margin-bottom: 16px; }
       .equipo-grupo h2 { margin: 0 0 4px; padding: 8px 10px; font-size: 13px; background: #0b3d91; color: #fff; border-radius: 8px 8px 0 0; }
       .equipo-resumen { margin: 0 0 10px; padding: 6px 10px; font-size: 12px; color: #334155; background: #f1f5f9; border: 1px solid #d9e3f5; border-top: none; border-radius: 0 0 8px 8px; }
-      .orden-documento { break-before: page; page-break-before: always; border: 1px solid #d9e3f5; border-radius: 10px; padding: 14px; margin: 14px 0; background: #fff; break-inside: auto; }
+      .orden-documento { break-before: page; page-break-before: always; break-after: page; page-break-after: always; border: 1px solid #d9e3f5; border-radius: 10px; padding: 14px; margin: 14px 0; background: #fff; break-inside: avoid-page; page-break-inside: avoid; }
       .orden-documento.primera-orden { break-before: auto; page-break-before: auto; }
       .orden-documento.orden-punto-red { border: 2px solid #0b3d91; background: #edf5ff; }
       .orden-encabezado { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #021F59; padding-bottom: 8px; }
