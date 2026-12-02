@@ -459,6 +459,7 @@ export default class OrdenPgRepository {
          AND m.fecha >= $2 AND m.fecha < $3
          AND (
            CASE
+             WHEN $4::text = 'Todos los equipos' THEN TRUE
              WHEN $4::text IS NULL THEN NOT (
                LOWER(TRIM(COALESCE(o.categoria_activo, ''))) IN (
                  'aires acondicionados', 'aire acondicionado', 'hvac', 'climatizacion', 'climatización'

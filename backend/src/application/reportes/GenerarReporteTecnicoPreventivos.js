@@ -54,6 +54,12 @@ const esPreventivoPuro = (tipo = "") =>
   ["preventivo", "predictivo"].includes(String(tipo || "").trim().toLowerCase());
 
 const CATEGORIAS = {
+  todos: {
+    filtro: () => true,
+    label: "Todas las órdenes de mantenimiento aprobadas",
+    labelSustantivo: "mantenimiento",
+    nombreCorto: "Todas-Las-Ordenes"
+  },
   preventivo: {
     filtro: (tipo) => esPreventivoPuro(tipo),
     label: "Mantenimientos Preventivos",
@@ -107,7 +113,7 @@ export default class GenerarReporteTecnicoPreventivos {
       throw new Error("Selecciona la categoría del informe (preventivos o correctivos)");
     }
     const categoriaActivoNormalizada = String(categoriaActivo || "").trim();
-    if (categoriaActivoNormalizada && categoriaActivoNormalizada !== "Aires acondicionados") {
+    if (categoriaActivoNormalizada && !["Aires acondicionados", "Todos los equipos"].includes(categoriaActivoNormalizada)) {
       throw new Error("La categoría de activos seleccionada no es válida");
     }
 
@@ -201,10 +207,12 @@ export default class GenerarReporteTecnicoPreventivos {
 
     const periodoTexto = `${MESES_ES[monthNum - 1]} de ${yearNum}`;
 
-    const categoriaActivoLabel = categoriaActivoNormalizada ? "Aires acondicionados" : "Todos los equipos";
-    const nombreCorto = categoriaActivoNormalizada
-      ? `${categoriaConfig.nombreCorto}-Aires-Acondicionados`
-      : categoriaConfig.nombreCorto;
+    const categoriaActivoLabel = categoriaActivoNormalizada === "Aires acondicionados"
+      ? "Aires acondicionados"
+      : "Todos los equipos";
+    const nombreCorto = categoriaConfig.nombreCorto + (categoriaActivoLabel === "Aires acondicionados"
+      ? "-Aires-Acondicionados"
+      : "-Todos-los-equipos");
     const html = buildReporteTecnicoHtml({
       dirigidoA,
       ciudad,

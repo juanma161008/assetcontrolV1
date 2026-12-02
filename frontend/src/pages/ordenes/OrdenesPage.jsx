@@ -1294,9 +1294,7 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
     }
   };
 
-  // Informe tecnico de mantenimientos preventivos (agrupado por tipo de equipo, con la
-  // imagen de cada orden aprobada como evidencia). Se genera en el servidor porque necesita
-  // recorrer TODAS las ordenes aprobadas del periodo, no solo las que trae la tabla visible.
+  // Informe tecnico de mantenimientos aprobados con las órdenes completas y sus firmas.
   const generarReporteTecnico = async () => {
     if (generandoReporteTecnico) return;
 
@@ -1339,10 +1337,7 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
           categoria: reportCategoria,
           categoriaActivo: reportCategoriaActivo
         },
-        // Timeout largo: el servidor genera una imagen de evidencia por cada
-        // orden, una por una, asi que con muchas ordenes esto puede tardar
-        // varios minutos, muy por encima del limite por defecto (30s). Sin
-        // esto, el navegador aborta la descarga aunque el servidor si termine.
+        // El informe puede incluir cientos de órdenes y sus firmas.
         responseType: "blob",
         timeout: 600000
       });
@@ -1624,6 +1619,7 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
             >
               <option value="general|preventivo">Informe técnico general - Preventivos</option>
               <option value="general|correctivo">Informe técnico general - Correctivos</option>
+              <option value="Todos los equipos|todos">Todas las órdenes aprobadas - Todos los equipos</option>
               <option value="Aires acondicionados|preventivo">Aires acondicionados - Preventivos</option>
               <option value="Aires acondicionados|correctivo">Aires acondicionados - Correctivos</option>
             </select>
