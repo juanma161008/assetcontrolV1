@@ -253,10 +253,16 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
   }, [canGenerarReporteTecnico]);
 
   useEffect(() => {
+    if (["Todos los equipos|todos", "general|todos"].includes(reportTipoInforme)) return;
     if (Number.isInteger(Number(selectedEntidadId)) && Number(selectedEntidadId) > 0) {
       setReportEntidadIds([String(selectedEntidadId)]);
     }
-  }, [selectedEntidadId]);
+  }, [selectedEntidadId, reportTipoInforme]);
+
+  useEffect(() => {
+    if (!["Todos los equipos|todos", "general|todos"].includes(reportTipoInforme) || reportEntidades.length === 0) return;
+    setReportEntidadIds(reportEntidades.map((entidad) => String(entidad.id)));
+  }, [reportTipoInforme, reportEntidades]);
 
   const hayAccionEnCurso =
     showSignatureModal ||
@@ -1600,7 +1606,7 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
           <p>
             Genera informes técnicos separados por tipo de mantenimiento. Puedes elegir el informe
             general existente o generar específicamente el preventivo o correctivo de aires
-            acondicionados. Marca una o varias entidades para un informe consolidado.
+            acondicionados. Marca una o varias entidades para un informe consolidado. Al seleccionar “Todas las órdenes aprobadas” se incluyen automáticamente todas las entidades disponibles.
           </p>
           <div className="ordenes-reporte-tecnico-entidades">
             {reportEntidades.map((entidad) => {
@@ -1633,6 +1639,7 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
             >
               <option value="general|preventivo">Informe técnico general - Preventivos</option>
               <option value="general|correctivo">Informe técnico general - Correctivos</option>
+              <option value="general|todos">Todas las órdenes aprobadas - Sin aires acondicionados</option>
               <option value="Todos los equipos|todos">Todas las órdenes aprobadas - Todos los equipos</option>
               <option value="Aires acondicionados|preventivo">Aires acondicionados - Preventivos</option>
               <option value="Aires acondicionados|correctivo">Aires acondicionados - Correctivos</option>

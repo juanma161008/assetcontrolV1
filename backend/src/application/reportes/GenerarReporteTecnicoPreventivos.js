@@ -209,10 +209,14 @@ export default class GenerarReporteTecnicoPreventivos {
 
     const categoriaActivoLabel = categoriaActivoNormalizada === "Aires acondicionados"
       ? "Aires acondicionados"
-      : "Todos los equipos";
-    const nombreCorto = categoriaConfig.nombreCorto + (categoriaActivoLabel === "Aires acondicionados"
-      ? "-Aires-Acondicionados"
-      : "-Todos-los-equipos");
+      : categoria === "todos" && !categoriaActivoNormalizada
+        ? "Equipos sin aires acondicionados"
+        : "Todos los equipos";
+    const nombreCorto = categoriaActivoLabel === "Aires acondicionados"
+      ? `${categoriaConfig.nombreCorto}-Aires-Acondicionados`
+      : categoria === "todos" && !categoriaActivoNormalizada
+        ? "Todas-Las-Ordenes-Sin-Aires-Acondicionados"
+        : `${categoriaConfig.nombreCorto}-Todos-los-equipos`;
     const html = buildReporteTecnicoHtml({
       dirigidoA,
       ciudad,
