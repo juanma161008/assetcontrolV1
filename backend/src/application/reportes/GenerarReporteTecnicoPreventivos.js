@@ -136,20 +136,6 @@ export default class GenerarReporteTecnicoPreventivos {
       );
     }
 
-    const ordenesUnicas = [];
-    const vistos = new Set();
-    for (const fila of filas) {
-      if (!vistos.has(fila.orden_id)) {
-        vistos.add(fila.orden_id);
-        // La orden ya viene filtrada por o.estado = 'Aprobada' en la consulta; sin
-        // este dato la plantilla del documento no muestra la firma del interventor
-        // aunque la orden si este aprobada.
-        ordenesUnicas.push({ id: fila.orden_id, numero: fila.orden_numero, estado: fila.orden_estado });
-      }
-    }
-
-    const evidencias = await this.pdfService.generarEvidenciasLote(ordenesUnicas);
-
     const porEntidad = new Map();
     for (const fila of filas) {
       const entidadKey = fila.entidad_id;
@@ -171,9 +157,27 @@ export default class GenerarReporteTecnicoPreventivos {
         activoCodigo: fila.activo_codigo,
         esPuntoRed: String(fila.equipo || "").trim().toLowerCase() === "punto de red",
         area: tituloCase(fila.area_principal),
+        entidad: fila.entidad_nombre,
         fecha: fila.fecha,
         descripcion: fila.descripcion,
-        evidenciaDataUrl: evidencias.get(fila.orden_id) || ""
+        ordenAprobada: fila.orden_estado === "Aprobada",
+        ordenFecha: fila.orden_fecha,
+        tecnico: fila.tecnico_nombre,
+        numeroMantenimiento: fila.mantenimiento_id,
+        cambioPartes: fila.cambio_partes,
+        activoNombre: fila.activo_nombre,
+        serial: fila.activo_serial,
+        marca: fila.activo_marca,
+        modelo: fila.activo_modelo,
+        areaSecundaria: fila.activo_area_secundaria,
+        firmanteNombre: fila.firmante_nombre,
+        firmanteArea: fila.firmante_area,
+        firmanteCargo: fila.firmante_cargo,
+        usuarioFirma: fila.usuario_firma,
+        interventorNombre: fila.interventor_nombre,
+        interventorFirma: fila.interventor_firma,
+        comentarioInterventor: fila.comentario_interventor,
+        camposEspecificos: fila.activo_campos_especificos || {}
       });
 
       const tipoKey = fila.tipo || "Mantenimiento";

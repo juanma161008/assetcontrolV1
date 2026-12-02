@@ -411,22 +411,40 @@ export default class OrdenPgRepository {
          o.id AS orden_id,
          o.numero AS orden_numero,
          o.estado AS orden_estado,
+         o.fecha AS orden_fecha,
+         o.firmante_nombre,
+         o.firmante_area,
+         o.firmante_cargo,
+         iu.nombre AS interventor_nombre,
+         o.comentario_interventor,
+         (SELECT fd.firma_base64 FROM firmas_digitales fd WHERE fd.orden_id = o.id AND fd.tipo = 'USUARIO' LIMIT 1) AS usuario_firma,
+         (SELECT fd.firma_base64 FROM firmas_digitales fd WHERE fd.orden_id = o.id AND fd.tipo = 'INTERVENTOR' LIMIT 1) AS interventor_firma,
          m.id AS mantenimiento_id,
          m.tipo,
          m.descripcion,
+         m.cambio_partes,
          m.fecha,
+         tec.nombre AS tecnico_nombre,
          COALESCE(NULLIF(m.area_principal, ''), NULLIF(a.areaprincipal, '')) AS area_principal,
          e.id AS entidad_id,
          e.nombre AS entidad_nombre,
          a.id AS activo_id,
          COALESCE(NULLIF(a.activo, ''), NULLIF(m.numero_reporte, '')) AS activo_codigo,
-         COALESCE(NULLIF(a.equipo, ''), 'Punto de Red') AS equipo
+         COALESCE(NULLIF(a.equipo, ''), 'Punto de Red') AS equipo,
+         a.nombre AS activo_nombre,
+         a.serial AS activo_serial,
+         a.marca AS activo_marca,
+         a.modelo AS activo_modelo,
+         a.campos_especificos AS activo_campos_especificos,
+         a.areasecundaria AS activo_area_secundaria
        FROM mantenimientos m
        JOIN orden_detalle od ON od.mantenimiento_id = m.id
        JOIN ordenes o ON o.id = od.orden_id
        -- Los puntos de red se registran sin activo asociado. Deben permanecer
        -- en el informe y usar su numero de reporte como referencia.
        LEFT JOIN activos a ON a.id = m.activo_id
+       LEFT JOIN usuarios tec ON tec.id = m.tecnico_id
+       LEFT JOIN usuarios iu ON iu.id = o.interventor_id
        -- Los puntos de red antiguos pueden no tener entidad_id, pero conservan
        -- la sede como texto. En ese caso se vinculan con la entidad por nombre.
        LEFT JOIN entidades e ON e.id = COALESCE(m.entidad_id, a.entidad_id)

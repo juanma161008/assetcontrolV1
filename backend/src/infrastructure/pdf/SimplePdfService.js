@@ -78,7 +78,6 @@ async function launchBrowser() {
       executablePath,
       headless: true,
       userDataDir,
-      enableExtensions: true,
       timeout: 60000,
       protocolTimeout: 540000,
       args: [
@@ -86,6 +85,7 @@ async function launchBrowser() {
         "--disable-setuid-sandbox",
         "--disable-dev-shm-usage",
         "--disable-gpu",
+        "--disable-extensions",
         "--password-store=basic",
         "--no-first-run",
         "--no-default-browser-check"
@@ -159,7 +159,7 @@ async function renderHtmlListToJpeg(htmls) {
 
   try {
     const resultados = new Array(htmls.length).fill(null);
-    const workerCount = Math.min(4, htmls.length);
+    const workerCount = Math.min(6, htmls.length);
     let nextIndex = 0;
 
     await Promise.all(Array.from({ length: workerCount }, async () => {
@@ -175,7 +175,7 @@ async function renderHtmlListToJpeg(htmls) {
             await page.evaluate(() => Promise.all(
               Array.from(document.images || []).map((image) => image.decode().catch(() => {}))
             ));
-            resultados[index] = await page.screenshot({ type: "jpeg", quality: 78, fullPage: true });
+            resultados[index] = await page.screenshot({ type: "jpeg", quality: 68, fullPage: true });
           } catch {
             // Una evidencia dañada no debe impedir que se genere el informe completo.
           }

@@ -29,30 +29,65 @@ export function buildReporteTecnicoHtml({
 } = {}) {
   const totalGeneral = entidades.reduce((sum, entidad) => sum + (entidad.totalOrdenes || 0), 0);
 
-  const renderItem = (item) => `
-    <div class="orden-card${item.esPuntoRed ? " orden-punto-red" : ""}">
-      <div class="orden-datos">
-        ${item.esPuntoRed ? '<div class="punto-red-etiqueta">PUNTO DE RED INCLUIDO EN EL INFORME</div>' : ""}
-        <div class="orden-titulo">Mantenimiento ${escapeHtml(item.tipo || "-")} Orden ${escapeHtml(item.ordenNumero || "-")} Activo ${escapeHtml(item.activoCodigo || "-")}</div>
-        ${item.esPuntoRed ? `<div><b>Referencia del punto de red:</b> ${escapeHtml(item.activoCodigo || "-")}.</div>` : ""}
-        <div><b>Entidad:</b> ${escapeHtml(item.area || "-")}.</div>
-        <div><b>Reporte:</b> Mantenimiento ${escapeHtml(item.tipo || "-")}.</div>
-        <div><b>Fecha:</b> ${escapeHtml(formatDate(item.fecha))}</div>
-        <ul class="orden-obs">
-          <li>${escapeHtml(item.descripcion || "Se realiza el mantenimiento correspondiente.")}</li>
-        </ul>
-      </div>
-      ${item.evidenciaDataUrl
-        ? `<div class="orden-evidencia"><img src="${escapeHtml(item.evidenciaDataUrl)}" alt="Evidencia orden ${escapeHtml(item.ordenNumero || "")}" /></div>`
-        : ""}
-    </div>
-  `;
+  const renderFirma = (firma) => firma
+    ? `<img class="firma-imagen" src="${escapeHtml(firma)}" alt="Firma registrada" />`
+    : '<div class="firma-vacia">Sin firma registrada</div>';
 
-  const renderGrupo = (grupo) => `
+  const renderItem = (item, esPrimero = false) => {
+    const campos = item.camposEspecificos && typeof item.camposEspecificos === "object"
+      ? item.camposEspecificos
+      : {};
+    const detallesAire = [
+      ["Capacidad", campos.capacidad_btu || campos.btu],
+      ["Refrigerante", campos.refrigerante || campos.tipo_refrigerante],
+      ["Voltaje", campos.voltaje],
+      ["Sistema", campos.tipo_aire],
+      ["Ubicación", campos.ubicacion || item.area],
+      ["Observaciones del activo", campos.observaciones]
+    ].filter(([, valor]) => valor);
+    return `
+      <article class="orden-documento${esPrimero ? " primera-orden" : ""}${item.esPuntoRed ? " orden-punto-red" : ""}">
+        <header class="orden-encabezado">
+          <div><div class="empresa">Microcinco S.A.S.</div><h2>Orden de mantenimiento</h2></div>
+          <div class="orden-numero"><b>${escapeHtml(item.ordenNumero || "-")}</b><br>${escapeHtml(item.ordenAprobada ? "APROBADA" : "")}</div>
+        </header>
+        ${item.esPuntoRed ? '<div class="punto-red-etiqueta">PUNTO DE RED</div>' : ""}
+        <div class="orden-subtitulo">${escapeHtml(item.entidad || "-")} · ${escapeHtml(formatDate(item.ordenFecha || item.fecha))}</div>
+        <section class="orden-seccion"><h3>Datos del activo</h3><div class="orden-grid">
+          <div><b>Activo:</b> ${escapeHtml(item.activoCodigo || item.activoNombre || "-")}</div>
+          <div><b>Nombre:</b> ${escapeHtml(item.activoNombre || "-")}</div>
+          <div><b>Equipo:</b> ${escapeHtml(item.equipoLabel || "-")}</div>
+          <div><b>Serial:</b> ${escapeHtml(item.serial || "-")}</div>
+          <div><b>Marca / modelo:</b> ${escapeHtml(item.marca || "-")} / ${escapeHtml(item.modelo || "-")}</div>
+          <div><b>Área principal:</b> ${escapeHtml(item.area || "-")}</div>
+          <div><b>Área secundaria:</b> ${escapeHtml(item.areaSecundaria || "-")}</div>
+          <div><b>Entidad:</b> ${escapeHtml(item.entidad || "-")}</div>
+          ${detallesAire.map(([label, value]) => `<div><b>${escapeHtml(label)}:</b> ${escapeHtml(value)}</div>`).join("")}
+        </div></section>
+        <section class="orden-seccion"><h3>Intervención técnica</h3><div class="orden-grid">
+          <div><b>Tipo:</b> ${escapeHtml(item.tipo || "-")}</div>
+          <div><b>N.º mantenimiento:</b> ${escapeHtml(item.numeroMantenimiento || "-")}</div>
+          <div><b>Fecha:</b> ${escapeHtml(formatDate(item.fecha))}</div>
+          <div><b>Técnico:</b> ${escapeHtml(item.tecnico || "-")}</div>
+          <div class="ancho-completo"><b>Cambio de partes:</b> ${escapeHtml(item.cambioPartes || "-")}</div>
+          <div class="ancho-completo"><b>Descripción / observaciones:</b><br>${escapeHtml(item.descripcion || "Se realiza el mantenimiento correspondiente.")}</div>
+        </div></section>
+        <section class="orden-seccion"><h3>Firmas y autorización</h3><div class="firmas-grid">
+          <div class="firma-card"><b>Usuario habitual</b><div>${escapeHtml(item.firmanteNombre || "-")}</div><div>${escapeHtml(item.firmanteArea || "-")} ${escapeHtml(item.firmanteCargo || "")}</div>${renderFirma(item.usuarioFirma)}</div>
+          <div class="firma-card"><b>Interventor</b><div>${escapeHtml(item.interventorNombre || "-")}</div>${renderFirma(item.interventorFirma)}${item.comentarioInterventor ? `<div><b>Comentario:</b> ${escapeHtml(item.comentarioInterventor)}</div>` : ""}</div>
+        </div></section>
+      </article>
+    `;
+  };
+
+  const renderGrupo = (grupo, esPrimerGrupo = false) => `
     <section class="equipo-grupo">
       <h2>${escapeHtml(grupo.equipoLabel)}</h2>
       <p class="equipo-resumen">En este periodo se realizaron ${grupo.items.length} solicitud${grupo.items.length === 1 ? "" : "es"} para este dispositivo, las cuales se atendieron de la siguiente forma:</p>
-      ${grupo.items.map(renderItem).join("")}
+      ${grupo.items.map((item, index) => renderItem(
+        { ...item, equipoLabel: grupo.equipoLabel },
+        esPrimerGrupo && index === 0
+      )).join("")}
     </section>
   `;
 
@@ -67,7 +102,7 @@ export function buildReporteTecnicoHtml({
         con su respectiva evidencia y la aprobación formal del interventor de la entidad.
       </p>
       <div class="seccion-general">DETALLE DE ${escapeHtml(categoriaLabel.toUpperCase())}</div>
-      ${entidad.grupos.map(renderGrupo).join("")}
+      ${entidad.grupos.map((grupo, index) => renderGrupo(grupo, index === 0)).join("")}
     </section>
   `;
 
@@ -109,11 +144,25 @@ export function buildReporteTecnicoHtml({
       .equipo-grupo { margin-bottom: 16px; }
       .equipo-grupo h2 { margin: 0 0 4px; padding: 8px 10px; font-size: 13px; background: #0b3d91; color: #fff; border-radius: 8px 8px 0 0; }
       .equipo-resumen { margin: 0 0 10px; padding: 6px 10px; font-size: 12px; color: #334155; background: #f1f5f9; border: 1px solid #d9e3f5; border-top: none; border-radius: 0 0 8px 8px; }
-      .orden-card {
-        display: flex; gap: 12px; align-items: flex-start;
-        border: 1px solid #d9e3f5; border-radius: 8px; padding: 10px; margin-bottom: 8px; background: #f8fbff;
-      }
-      .orden-punto-red { border: 2px solid #0b3d91; background: #edf5ff; }
+      .orden-documento { break-before: page; page-break-before: always; border: 1px solid #d9e3f5; border-radius: 10px; padding: 14px; margin: 14px 0; background: #fff; break-inside: auto; }
+      .orden-documento.primera-orden { break-before: auto; page-break-before: auto; }
+      .orden-documento.orden-punto-red { border: 2px solid #0b3d91; background: #edf5ff; }
+      .orden-encabezado { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #021F59; padding-bottom: 8px; }
+      .orden-encabezado h2 { margin: 2px 0 0; color: #021F59; font-size: 18px; }
+      .orden-encabezado .empresa { color: #475569; font-size: 10px; font-weight: 700; }
+      .orden-numero { text-align: right; color: #021F59; font-size: 13px; }
+      .orden-numero b { font-size: 17px; }
+      .orden-subtitulo { margin: 8px 0; color: #475569; }
+      .orden-seccion { margin-top: 10px; border: 1px solid #d9e3f5; border-radius: 8px; overflow: hidden; break-inside: avoid; }
+      .orden-seccion h3 { margin: 0; padding: 7px 10px; font-size: 12px; color: #fff; background: #021F59; }
+      .orden-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 9px; }
+      .orden-grid > div { padding: 6px; border: 1px solid #e2e8f0; border-radius: 6px; background: #f8fbff; overflow-wrap: anywhere; }
+      .orden-grid .ancho-completo { grid-column: 1 / -1; }
+      .firmas-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 9px; }
+      .firma-card { padding: 8px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fbff; overflow-wrap: anywhere; }
+      .firma-card > div { margin-top: 4px; }
+      .firma-imagen { display: block; max-width: 180px; max-height: 60px; margin-top: 6px; object-fit: contain; }
+      .firma-vacia { color: #64748b; margin-top: 6px; font-style: italic; }
       .punto-red-etiqueta { display: inline-block; margin-bottom: 5px; padding: 3px 7px; border-radius: 5px; background: #0b3d91; color: #fff; font-size: 10px; font-weight: 700; }
       .orden-datos { flex: 1; min-width: 0; font-size: 12px; line-height: 1.5; }
       .orden-titulo { font-weight: 700; color: #021F59; margin-bottom: 3px; }
