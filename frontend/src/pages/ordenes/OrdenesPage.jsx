@@ -5,6 +5,7 @@ import httpClient from "../../services/httpClient";
 import { getCurrentUser, isAuthenticated } from "../../services/authService";
 import { hasPermission } from "../../utils/permissions";
 import FirmaDigital from "../../components/shared/FirmaDigital";
+import PaginationControls, { usePaginatedItems } from "../../components/common/PaginationControls";
 import { buildMaintenanceOrderHtml } from "../../utils/emailDocuments";
 import { imageToDataUrl } from "../../utils/imageToDataUrl";
 import { renderHtmlToPdfBlob, renderHtmlToPngBlob } from "../../utils/htmlToPdf";
@@ -389,6 +390,19 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
       })
       .map((item) => item.orden);
   }, [ordenesIndex, searchTerms, filtroMes, filtroDia, filtroTipoMantenimiento]);
+
+  const ordenesPaginationResetKey = JSON.stringify([
+    deferredSearchGlobal,
+    deferredSearchEntidad,
+    deferredSearchActivo,
+    deferredSearchArea,
+    filtroMes,
+    filtroDia,
+    filtroTipoMantenimiento,
+    selectedEntidadId,
+    selectedEntidadNombre
+  ]);
+  const paginatedOrdenes = usePaginatedItems(filteredOrdenes, 25, ordenesPaginationResetKey);
 
   const selectedOrdenSet = useMemo(
     () => new Set(selectedOrdenIds.map(Number)),
@@ -1689,7 +1703,7 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
             </tr>
           </thead>
           <tbody>
-            {filteredOrdenes.map((orden) => (
+            {paginatedOrdenes.items.map((orden) => (
               <tr key={orden.id} className={selectedOrdenSet.has(Number(orden.id)) ? "ordenes-row-selected" : ""}>
                 {(canSignOrders || isInterventor) && (
                   <td className="ordenes-select-cell">
@@ -1805,6 +1819,16 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
           </table>
         </div>
       )}
+
+      <PaginationControls
+        totalItems={filteredOrdenes.length}
+        page={paginatedOrdenes.page}
+        pageSize={paginatedOrdenes.pageSize}
+        pageCount={paginatedOrdenes.pageCount}
+        onPageChange={paginatedOrdenes.setPage}
+        onPageSizeChange={paginatedOrdenes.setPageSize}
+        label="órdenes de trabajo"
+      />
 
       {selectedOrden && (
         <dialog
