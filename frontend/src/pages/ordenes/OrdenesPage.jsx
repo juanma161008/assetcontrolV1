@@ -62,11 +62,6 @@ const getEstadoBadgeClass = (estado = "") => {
   return ESTADO_BADGE_CLASSES[key] || "";
 };
 
-const MESES = [
-  "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
-  "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
-];
-
 const TIPO_MANTENIMIENTO_OPTIONS = [
   { value: "preventivo", label: "Preventivo" },
   { value: "correctivo", label: "Correctivo" },
@@ -83,8 +78,10 @@ const normalizeTipoValue = (value = "") =>
 
 const getOrdenFechaParts = (orden = {}) => {
   const fecha = orden?.fecha ? new Date(orden.fecha) : null;
-  if (!fecha || Number.isNaN(fecha.getTime())) return { mes: null, dia: null };
-  return { mes: fecha.getUTCMonth() + 1, dia: fecha.getUTCDate() };
+  if (!fecha || Number.isNaN(fecha.getTime())) return { mes: null, dia: null, periodo: "" };
+  const anio = fecha.getUTCFullYear();
+  const mes = fecha.getUTCMonth() + 1;
+  return { mes, dia: fecha.getUTCDate(), periodo: `${anio}-${String(mes).padStart(2, "0")}` };
 };
 
 const escapeCsvValue = (value) => {
@@ -148,6 +145,9 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
   const [filtroMes, setFiltroMes] = useState("");
   const [filtroDia, setFiltroDia] = useState("");
   const [filtroTipoMantenimiento, setFiltroTipoMantenimiento] = useState("");
+  const [filtroEstado, setFiltroEstado] = useState("");
+  const [filtroEquipo, setFiltroEquipo] = useState("");
+  const [filtroCreador, setFiltroCreador] = useState("");
   const [searchArea, setSearchArea] = useState("");
   const [downloadingId, setDownloadingId] = useState(null);
   const [deletingId, setDeletingId] = useState(null);
@@ -343,7 +343,7 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
 
   const ordenesIndex = useMemo(() => {
     return ordenesPorEntidadActiva.map((orden) => {
-      const { mes, dia } = getOrdenFechaParts(orden);
+      const { dia, periodo } = getOrdenFechaParts(orden);
       return {
         orden,
         searchIndex: buildSearchIndex(orden),
@@ -352,16 +352,25 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
         reportes: String(orden.reportes || "").toLowerCase(),
         ordenNumero: String(orden.numero || "").toLowerCase(),
         tiposMantenimiento: normalizeTipoValue(orden.tipos_mantenimiento || ""),
+        estado: String(orden.estado || "").trim(),
+        equipo: String(orden.categoria_activo || "").trim(),
+        creador: String(orden.creador_nombre || "").trim(),
         areas: `${orden.areas_principales || ""} ${orden.areas_secundarias || ""} ${orden.ubicaciones || ""}`.toLowerCase(),
-        mes,
-        dia
+        dia,
+        periodo
       };
     });
   }, [ordenesPorEntidadActiva]);
 
+  const opcionesFiltroOrden = useMemo(() => ({
+    estados: [...new Set(ordenesIndex.map((item) => item.estado).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es")),
+    equipos: [...new Set(ordenesIndex.map((item) => item.equipo).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es")),
+    creadores: [...new Set(ordenesIndex.map((item) => item.creador).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"))
+  }), [ordenesIndex]);
+
   const filteredOrdenes = useMemo(() => {
     const { globalTerm, entidadTerm, activoTerm, areaTerm } = searchTerms;
-    const mesSeleccionado = filtroMes ? Number(filtroMes) : null;
+    const periodoSeleccionado = filtroMes;
     const diaSeleccionado = filtroDia ? Number(filtroDia) : null;
     const tipoSeleccionado = filtroTipoMantenimiento ? normalizeTipoValue(filtroTipoMantenimiento) : "";
 
@@ -382,7 +391,7 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
         if (areaTerm && !item.areas.includes(areaTerm)) {
           return false;
         }
-        if (mesSeleccionado && item.mes !== mesSeleccionado) {
+        if (periodoSeleccionado && item.periodo !== periodoSeleccionado) {
           return false;
         }
         if (diaSeleccionado && item.dia !== diaSeleccionado) {
@@ -391,11 +400,14 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
         if (tipoSeleccionado && !item.tiposMantenimiento.includes(tipoSeleccionado)) {
           return false;
         }
+        if (filtroEstado && item.estado !== filtroEstado) return false;
+        if (filtroEquipo && item.equipo !== filtroEquipo) return false;
+        if (filtroCreador && item.creador !== filtroCreador) return false;
 
         return true;
       })
       .map((item) => item.orden);
-  }, [ordenesIndex, searchTerms, filtroMes, filtroDia, filtroTipoMantenimiento]);
+  }, [ordenesIndex, searchTerms, filtroMes, filtroDia, filtroTipoMantenimiento, filtroEstado, filtroEquipo, filtroCreador]);
 
   const ordenesPaginationResetKey = JSON.stringify([
     deferredSearchGlobal,
@@ -405,6 +417,9 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
     filtroMes,
     filtroDia,
     filtroTipoMantenimiento,
+    filtroEstado,
+    filtroEquipo,
+    filtroCreador,
     selectedEntidadId,
     selectedEntidadNombre
   ]);
@@ -1538,17 +1553,14 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
           onChange={(event) => setSearchArea(event.target.value)}
           className="search-input"
         />
-        <select
+        <input
+          type="month"
           value={filtroMes}
           onChange={(event) => setFiltroMes(event.target.value)}
           className="search-input"
-          aria-label="Filtrar por mes"
-        >
-          <option value="">Todos los meses</option>
-          {MESES.map((mes, index) => (
-            <option key={mes} value={index + 1}>{mes}</option>
-          ))}
-        </select>
+          aria-label="Filtrar por mes y año"
+          title="Filtrar por mes y año"
+        />
         <select
           value={filtroDia}
           onChange={(event) => setFiltroDia(event.target.value)}
@@ -1560,6 +1572,23 @@ export default function OrdenesPage({ selectedEntidadId, selectedEntidadNombre }
             <option key={dia} value={dia}>{dia}</option>
           ))}
         </select>
+        <select value={filtroEstado} onChange={(event) => setFiltroEstado(event.target.value)} className="search-input" aria-label="Filtrar por estado">
+          <option value="">Todos los estados</option>
+          {opcionesFiltroOrden.estados.map((estado) => <option key={estado} value={estado}>{estado}</option>)}
+        </select>
+        <select value={filtroEquipo} onChange={(event) => setFiltroEquipo(event.target.value)} className="search-input" aria-label="Filtrar por equipo">
+          <option value="">Todos los equipos</option>
+          {opcionesFiltroOrden.equipos.map((equipo) => <option key={equipo} value={equipo}>{equipo}</option>)}
+        </select>
+        <select value={filtroCreador} onChange={(event) => setFiltroCreador(event.target.value)} className="search-input" aria-label="Filtrar por creador">
+          <option value="">Todos los creadores</option>
+          {opcionesFiltroOrden.creadores.map((creador) => <option key={creador} value={creador}>{creador}</option>)}
+        </select>
+        <button type="button" className="btn-action" onClick={() => {
+          setSearchGlobal(""); setSearchEntidad(""); setSearchActivo(""); setSearchArea("");
+          setFiltroMes(""); setFiltroDia(""); setFiltroTipoMantenimiento("");
+          setFiltroEstado(""); setFiltroEquipo(""); setFiltroCreador("");
+        }}>Limpiar filtros</button>
         <select
           value={filtroTipoMantenimiento}
           onChange={(event) => setFiltroTipoMantenimiento(event.target.value)}

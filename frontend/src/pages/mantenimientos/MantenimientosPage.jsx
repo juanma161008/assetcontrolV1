@@ -822,6 +822,12 @@ export default function MantenimientosPage({ selectedEntidadId }) {
     );
     if (ordenDirecta) return ordenDirecta;
 
+    // Un mismo activo puede tener mantenimientos preventivos y correctivos.
+    // Si la orden antigua no tiene vínculo por ID, no se debe heredar a ciegas
+    // la orden de otro mantenimiento del mismo activo (p. ej. el preventivo 5436).
+    const tipoMantenimiento = normalizeSearchValue(mantenimiento?.tipo);
+    if (!tipoMantenimiento) return null;
+
     const activoRelacionado = activosById[String(mantenimiento?.activo_id || "")];
     const clavesActivo = new Set([
       mantenimiento?.activo,
@@ -835,13 +841,27 @@ export default function MantenimientosPage({ selectedEntidadId }) {
     ].map((value) => normalizeSearchValue(value)).filter(Boolean));
     if (!clavesActivo.size) return null;
 
-    return source.find((orden) => {
+    const ordenesCompatibles = source.filter((orden) => {
+      const idsMantenimientosOrden = Array.isArray(orden?.mantenimiento_ids)
+        ? orden.mantenimiento_ids.map(String)
+        : [];
+      // Una orden vinculada explícitamente a otros mantenimientos no puede
+      // representar este registro si el ID exacto no coincidió arriba.
+      if (idsMantenimientosOrden.length > 0) return false;
+      const tiposOrden = String(orden?.tipos_mantenimiento || "")
+        .split(",")
+        .map((tipo) => normalizeSearchValue(tipo));
+      if (!tiposOrden.includes(tipoMantenimiento)) return false;
       const activosOrden = String(orden?.activos || "")
         .split(",")
         .map((value) => normalizeSearchValue(value))
         .filter(Boolean);
       return activosOrden.some((value) => clavesActivo.has(value));
-    }) || null;
+    });
+
+    // Solo inferir una coincidencia única. Si hay varias órdenes posibles, se
+    // deja sin orden para evitar presentar una firma/aprobación equivocada.
+    return ordenesCompatibles.length === 1 ? ordenesCompatibles[0] : null;
   }, [activosById, ordenesRegistradas]);
 
   const entidadesById = useMemo(() => {

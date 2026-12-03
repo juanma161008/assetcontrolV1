@@ -48,10 +48,18 @@ const etiquetaEquipo = (equipo = "") => {
   return ETIQUETAS_EQUIPO[key] || tituloCase(equipo) || "Sin clasificar";
 };
 
-// Predictivo es una modalidad preventiva y debe salir junto con Preventivo.
-// Los correctivos y los mantenimientos de Punto de Red quedan en su informe.
+const normalizarTipo = (tipo = "") =>
+  String(tipo || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase();
+
+// Predictivo se agrupa con preventivo; el informe Correctivo solo debe incluir
+// registros realmente correctivos, no otros tipos como punto de red o cronograma.
 const esPreventivoPuro = (tipo = "") =>
-  ["preventivo", "predictivo"].includes(String(tipo || "").trim().toLowerCase());
+  ["preventivo", "predictivo"].includes(normalizarTipo(tipo));
+const esCorrectivo = (tipo = "") => normalizarTipo(tipo) === "correctivo";
 
 const CATEGORIAS = {
   todos: {
@@ -67,9 +75,9 @@ const CATEGORIAS = {
     nombreCorto: "Preventivo"
   },
   correctivo: {
-    filtro: (tipo) => !esPreventivoPuro(tipo),
-    label: "Mantenimientos Correctivos y de Punto de Red",
-    labelSustantivo: "mantenimiento correctivo o de punto de red",
+    filtro: (tipo) => esCorrectivo(tipo),
+    label: "Mantenimientos Correctivos",
+    labelSustantivo: "mantenimiento correctivo",
     nombreCorto: "Correctivo"
   }
 };
