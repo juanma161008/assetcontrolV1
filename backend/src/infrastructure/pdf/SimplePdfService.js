@@ -211,6 +211,40 @@ export default class SimplePdfService {
     });
   }
 
+  async obtenerHtmlsLote(ordenes = []) {
+    const ordenesValidas = (Array.isArray(ordenes) ? ordenes : []).filter((orden) => orden?.id);
+    const htmlsPorOrden = new Map();
+    if (!ordenesValidas.length) return htmlsPorOrden;
+
+    if (typeof this.ordenRepo.findDocumentDataByIds === "function") {
+      const filas = await this.ordenRepo.findDocumentDataByIds(ordenesValidas.map((orden) => orden.id));
+      const datosPorOrden = new Map();
+      (Array.isArray(filas) ? filas : []).forEach((fila) => {
+        const key = String(fila.orden_id);
+        if (!datosPorOrden.has(key)) datosPorOrden.set(key, fila);
+      });
+
+      for (const orden of ordenesValidas) {
+        const datos = datosPorOrden.get(String(orden.id));
+        if (!datos) continue;
+        htmlsPorOrden.set(orden.id, buildMaintenanceOrderHtml({
+          ...mapDocumentoData(datos, orden),
+          logos: { logoM5: getLogoM5DataUrl() }
+        }));
+      }
+      return htmlsPorOrden;
+    }
+
+    for (const orden of ordenesValidas) {
+      try {
+        htmlsPorOrden.set(orden.id, await this.obtenerHtml(orden));
+      } catch {
+        // Se omite el documento que no se pudo reconstruir.
+      }
+    }
+    return htmlsPorOrden;
+  }
+
   async generar(orden = {}) {
     const html = await this.obtenerHtml(orden);
     return renderHtmlToPdf(html);

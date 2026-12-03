@@ -154,12 +154,14 @@ export default class GenerarReporteTecnicoPreventivos {
     // incluyendo el membrete de Microcinco, los datos completos y las firmas.
     // Se reutiliza la plantilla individual para evitar una segunda versión
     // resumida del documento dentro del informe.
-    const evidenciasPorOrden = await this.pdfService.generarEvidenciasLote(
+    const documentosPorOrden = await this.pdfService.obtenerHtmlsLote(
       filas.map((fila) => ({ id: fila.orden_id, numero: fila.orden_numero }))
     );
-    if (filas.some((fila) => !evidenciasPorOrden.get(fila.orden_id))) {
+    if (filas.some((fila) => !documentosPorOrden.get(fila.orden_id))) {
       throw new Error("No se pudo reconstruir una o más órdenes aprobadas para incluirlas en el informe.");
     }
+    const htmlOrdenReferencia = documentosPorOrden.values().next().value || "";
+    const ordenHtmlStyles = (htmlOrdenReferencia.match(/<style[\s\S]*?<\/style>/gi) || []).join("\n");
 
     const porEntidad = new Map();
     for (const fila of filas) {
@@ -177,7 +179,7 @@ export default class GenerarReporteTecnicoPreventivos {
         entradaEntidad.gruposPorEquipo.set(label, []);
       }
       entradaEntidad.gruposPorEquipo.get(label).push({
-        evidenciaOrden: evidenciasPorOrden.get(fila.orden_id) || "",
+        ordenHtml: documentosPorOrden.get(fila.orden_id) || "",
         tipo: fila.tipo || "Mantenimiento",
         ordenNumero: fila.orden_numero,
         activoCodigo: fila.activo_codigo,
@@ -242,6 +244,7 @@ export default class GenerarReporteTecnicoPreventivos {
       ciudad,
       periodoTexto,
       logoM5: getLogoM5DataUrl(),
+      ordenHtmlStyles,
       categoriaLabel: `${categoriaConfig.label} - ${categoriaActivoLabel}`,
       nombreInforme: `Informe Técnico Microcinco - ${nombreCorto}`,
       entidades

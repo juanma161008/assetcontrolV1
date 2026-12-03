@@ -23,26 +23,23 @@ export function buildReporteTecnicoHtml({
   ciudad = "",
   periodoTexto = "",
   logoM5 = "",
+  ordenHtmlStyles = "",
   categoriaLabel = "Mantenimientos",
   nombreInforme = "Informe Técnico Microcinco",
   entidades = []
 } = {}) {
   const totalGeneral = entidades.reduce((sum, entidad) => sum + (entidad.totalOrdenes || 0), 0);
 
-  const renderItem = (item, esPrimero = false) => `
-    <article class="orden-documento${esPrimero ? " primera-orden" : ""}">
-      <img class="orden-generada" src="${escapeHtml(item.evidenciaOrden || "")}" alt="Orden ${escapeHtml(item.ordenNumero || "")} generada con sus firmas" />
-    </article>
-  `;
+  const renderItem = (item) => {
+    const body = /<body[^>]*>([\s\S]*)<\/body>/i.exec(String(item.ordenHtml || ""))?.[1] || "";
+    return `<article class="orden-documento">${body}</article>`;
+  };
 
-  const renderGrupo = (grupo, esPrimerGrupo = false) => `
+  const renderGrupo = (grupo) => `
     <section class="equipo-grupo">
       <h2>${escapeHtml(grupo.equipoLabel)}</h2>
       <p class="equipo-resumen">En este periodo se realizaron ${grupo.items.length} solicitud${grupo.items.length === 1 ? "" : "es"} para este dispositivo, las cuales se atendieron de la siguiente forma:</p>
-      ${grupo.items.map((item, index) => renderItem(
-        { ...item, equipoLabel: grupo.equipoLabel },
-        esPrimerGrupo && index === 0
-      )).join("")}
+      ${grupo.items.map((item) => renderItem(item)).join("")}
     </section>
   `;
 
@@ -57,7 +54,7 @@ export function buildReporteTecnicoHtml({
         con su respectiva evidencia y la aprobación formal del interventor de la entidad.
       </p>
       <div class="seccion-general">DETALLE DE ${escapeHtml(categoriaLabel.toUpperCase())}</div>
-      ${entidad.grupos.map((grupo, index) => renderGrupo(grupo, index === 0)).join("")}
+      ${entidad.grupos.map((grupo) => renderGrupo(grupo)).join("")}
     </section>
   `;
 
@@ -78,6 +75,7 @@ export function buildReporteTecnicoHtml({
         -webkit-print-color-adjust: exact;
         print-color-adjust: exact;
       }
+      ${ordenHtmlStyles}
       .portada-cover {
         min-height: 240mm; display: flex; flex-direction: column; align-items: center;
         justify-content: center; text-align: center; page-break-after: always;
@@ -99,9 +97,7 @@ export function buildReporteTecnicoHtml({
       .equipo-grupo { margin-bottom: 16px; }
       .equipo-grupo h2 { margin: 0 0 4px; padding: 8px 10px; font-size: 13px; background: #0b3d91; color: #fff; border-radius: 8px 8px 0 0; }
       .equipo-resumen { margin: 0 0 10px; padding: 6px 10px; font-size: 12px; color: #334155; background: #f1f5f9; border: 1px solid #d9e3f5; border-top: none; border-radius: 0 0 8px 8px; }
-      .orden-documento { break-before: page; page-break-before: always; break-after: page; page-break-after: always; border: 1px solid #d9e3f5; border-radius: 10px; padding: 0; margin: 14px 0; background: #fff; break-inside: avoid-page; page-break-inside: avoid; }
-      .orden-documento.primera-orden { break-before: auto; page-break-before: auto; }
-      .orden-generada { display: block; width: 100%; height: auto; }
+      .orden-documento { break-before: page; page-break-before: always; break-inside: avoid-page; page-break-inside: avoid; }
       .cierre { margin-top: 22px; padding: 14px 16px; border: 1px solid #d9e3f5; border-radius: 10px; background: #f8fbff; font-size: 12px; color: #334155; line-height: 1.6; text-align: justify; break-inside: avoid-page; page-break-inside: avoid; }
       .cierre b { color: #021F59; }
     </style>
