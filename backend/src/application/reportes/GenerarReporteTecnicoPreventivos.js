@@ -150,6 +150,17 @@ export default class GenerarReporteTecnicoPreventivos {
       );
     }
 
+    // El informe debe incluir cada orden tal como se genera al descargarla,
+    // incluyendo el membrete de Microcinco, los datos completos y las firmas.
+    // Se reutiliza la plantilla individual para evitar una segunda versión
+    // resumida del documento dentro del informe.
+    const evidenciasPorOrden = await this.pdfService.generarEvidenciasLote(
+      filas.map((fila) => ({ id: fila.orden_id, numero: fila.orden_numero }))
+    );
+    if (filas.some((fila) => !evidenciasPorOrden.get(fila.orden_id))) {
+      throw new Error("No se pudo reconstruir una o más órdenes aprobadas para incluirlas en el informe.");
+    }
+
     const porEntidad = new Map();
     for (const fila of filas) {
       const entidadKey = fila.entidad_id;
@@ -166,6 +177,7 @@ export default class GenerarReporteTecnicoPreventivos {
         entradaEntidad.gruposPorEquipo.set(label, []);
       }
       entradaEntidad.gruposPorEquipo.get(label).push({
+        evidenciaOrden: evidenciasPorOrden.get(fila.orden_id) || "",
         tipo: fila.tipo || "Mantenimiento",
         ordenNumero: fila.orden_numero,
         activoCodigo: fila.activo_codigo,
